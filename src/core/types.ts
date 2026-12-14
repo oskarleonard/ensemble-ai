@@ -47,7 +47,7 @@ export function parseReviewerIds(raw: unknown): ReviewerId[] | undefined {
 
 // A reviewer = its CLI command + the model/effort it runs at. The whole point of
 // keeping this as data is swap-without-code-edit. `vendor` is informational,
-// surfaced in a UI ("OpenAI · gpt-5.5"). `sandbox` is the OS-enforced read-only
+// surfaced in a UI ("OpenAI · gpt-6.3-astra"). `sandbox` is the OS-enforced read-only
 // profile name a CLI-sandboxing reviewer runs under (grok's `--sandbox`); the
 // boundary is the kernel, not tool-denial (a reviewer must provably never mutate
 // the work). Codex bakes its own `-s read-only` and ignores this field.

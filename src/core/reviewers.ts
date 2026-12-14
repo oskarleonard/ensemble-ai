@@ -13,18 +13,23 @@ import {
 // cross-vendor reviewer, editable by hand or an agent; adding a third vendor
 // later is a new entry, not a code change. Read from a JSON file
 // (env-overridable), falling back to a baked default so the primitive works
-// before the file exists. Default: Codex on gpt-5.5 @ xhigh; Grok on grok-4.6
+// before the file exists. Default: Codex on gpt-6.3-astra @ xhigh; Grok on grok-4.6
 // @ xhigh under the deny-by-default `ensemble-review` sandbox.
 export const REVIEWERS_FILE =
   process.env.ENSEMBLE_REVIEWERS_FILE ||
   path.join(os.homedir(), '.ensemble-ai', 'reviewers.json');
 
 export const REVIEWER_DEFAULTS: Record<ReviewerId, ReviewerConfig> = {
+  // A baked model name goes stale when the vendor retires it: gpt-5.5 was the default here
+  // until codex began refusing it ("not supported when using Codex with a ChatGPT account",
+  // codex-cli 0.177.4, 2026-12-14) — a zero-config codex seat then failed at spawn. When a
+  // codex seat fails with no review, check the models codex serves the account first (its
+  // `~/.codex/models_cache.json`, `visibility: "list"`) and move this default with it.
   codex: {
     cmd: 'codex',
     effort: 'xhigh',
     id: 'codex',
-    model: 'gpt-5.5',
+    model: 'gpt-6.3-astra',
     vendor: 'openai',
   },
   // Grok (xAI) — the second cross-vendor lens. grok-4.6 (2026-08-12) is the

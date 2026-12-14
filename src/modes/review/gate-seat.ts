@@ -45,10 +45,14 @@ const GATE_VENDORS = new Set<GateVendor>(['anthropic', 'codex']);
 
 // The codex gate's own ladder and bar. Effort names genuinely differ per vendor (codex has
 // `ultra`; claude has nothing above `max`), so each vendor validates against its OWN set — a
-// cross-vendor effort is junk, warned, and falls to the vendor's baked default. The baked seat is
-// the shadow-proven config: the exact judge the trial measured.
+// cross-vendor effort is junk, warned, and falls to the vendor's baked default. What the shadow
+// trial proved is the fenced codex RUNNER; the judge it measured was gpt-5.6-sol, the baked model
+// until 2026-12-14. Codex has since hidden that model from the list it serves (it still answered
+// that day), and a model the vendor retires fails the seat at spawn (see REVIEWER_DEFAULTS), so
+// the baked model now follows the reviewer seat's. gpt-6.3-astra carries no trial data of its
+// own: pin `gate.model` to choose the judge.
 export const CODEX_GATE_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
-export const CODEX_GATE_DEFAULTS = { effort: 'xhigh', model: 'gpt-5.6-sol' } as const;
+export const CODEX_GATE_DEFAULTS = { effort: 'xhigh', model: 'gpt-6.3-astra' } as const;
 
 export interface GateSeatFlags {
   // `--gate-effort <e>` — overrides the file. A value outside the resolved VENDOR's whitelist is
@@ -205,7 +209,7 @@ export function resolveGateSeat(
     gate = null;
   }
 
-  // The CODEX gate: its own chains — flag → gate entry → the shadow-proven baked seat. The
+  // The CODEX gate: its own chains — flag → gate entry → the baked seat. The
   // anthropic path's claude-entry inheritance deliberately does NOT apply (inheriting an
   // Anthropic model name into a codex spawn is never meaningful).
   if (vendor === 'codex') {

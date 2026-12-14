@@ -270,7 +270,7 @@ describe('resolveClaudeReviewerSeat — headless seat never rides the CLI defaul
 });
 
 // ── The VENDOR axis (the sol-gate promotion, 2026-09-06) ────────────────────────────────
-describe('resolveGateSeat — vendor axis (anthropic default · codex = the shadow-proven judge)', () => {
+describe('resolveGateSeat — vendor axis (anthropic default · codex = the fenced codex runner)', () => {
   const warnAll = (): { warn: (m: string) => void; warnings: string[] } => {
     const warnings: string[] = [];
     return { warn: (m) => warnings.push(m), warnings };
@@ -284,11 +284,11 @@ describe('resolveGateSeat — vendor axis (anthropic default · codex = the shad
     expect(seat.config.vendor).toBe('anthropic');
   });
 
-  it('--gate-vendor codex resolves the shadow-proven baked seat (gpt-5.6-sol @ xhigh, codex identity)', () => {
+  it('--gate-vendor codex resolves the baked seat (gpt-6.3-astra @ xhigh, codex identity)', () => {
     const seat = resolveGateSeat({}, { vendor: 'codex' }, () => {});
     expect(seat.vendor).toBe('codex');
     expect(seat.vendorSource).toBe('flag');
-    expect(seat.config).toMatchObject({ cmd: 'codex', id: 'codex', vendor: 'openai', model: 'gpt-5.6-sol', effort: 'xhigh' });
+    expect(seat.config).toMatchObject({ cmd: 'codex', id: 'codex', vendor: 'openai', model: 'gpt-6.3-astra', effort: 'xhigh' });
     expect(seat.modelSource).toBe('default');
     expect(seat.effortSource).toBe('default');
   });
@@ -301,7 +301,7 @@ describe('resolveGateSeat — vendor axis (anthropic default · codex = the shad
 
   it('the codex chain NEVER inherits from the claude voice — cross-vendor inheritance is meaningless', () => {
     const seat = resolveGateSeat({ claude: { effort: 'high', model: 'opus' }, gate: { vendor: 'codex' } }, {}, () => {});
-    expect(seat.config.model).toBe('gpt-5.6-sol');
+    expect(seat.config.model).toBe('gpt-6.3-astra');
     expect(seat.config.effort).toBe('xhigh');
   });
 
@@ -334,7 +334,7 @@ describe('resolveGateSeat — vendor axis (anthropic default · codex = the shad
   it('the inverse: an anthropic-scoped entry never leaks its model into a codex gate', () => {
     const { warn, warnings } = warnAll();
     const seat = resolveGateSeat({ gate: { effort: 'max', model: 'fable' } }, { vendor: 'codex' }, warn);
-    expect(seat.config).toMatchObject({ cmd: 'codex', model: 'gpt-5.6-sol', effort: 'xhigh' });
+    expect(seat.config).toMatchObject({ cmd: 'codex', model: 'gpt-6.3-astra', effort: 'xhigh' });
     expect(warnings.some((w) => w.includes('anthropic-scoped'))).toBe(true);
   });
 

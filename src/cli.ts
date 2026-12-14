@@ -320,7 +320,7 @@ Options:
                         ladder (anthropic: low|medium|high|xhigh|max · codex: low..xhigh|max|ultra);
                         an unknown value is ignored (\`ensemble-ai config\` shows the seat)
   --gate-vendor <v>     WHO judges: anthropic (default — the claude -p gate) or codex (the same
-                        fenced codex runner the shadow trial proved; baked seat gpt-5.6-sol @
+                        fenced codex runner the shadow trial proved; baked seat gpt-6.3-astra @
                         xhigh). Chain: flag → voices.json \`gate.vendor\` → anthropic. With
                         --shadow-gate the shadow REVERSES automatically: a codex gate is shadowed
                         by the anthropic champion, and vice versa

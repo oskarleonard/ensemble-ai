@@ -1534,11 +1534,16 @@ import os from "os";
 import path2 from "path";
 var REVIEWERS_FILE = process.env.ENSEMBLE_REVIEWERS_FILE || path2.join(os.homedir(), ".ensemble-ai", "reviewers.json");
 var REVIEWER_DEFAULTS = {
+  // A baked model name goes stale when the vendor retires it: gpt-5.5 was the default here
+  // until codex began refusing it ("not supported when using Codex with a ChatGPT account",
+  // codex-cli 0.177.4, 2026-12-14) — a zero-config codex seat then failed at spawn. When a
+  // codex seat fails with no review, check the models codex serves the account first (its
+  // `~/.codex/models_cache.json`, `visibility: "list"`) and move this default with it.
   codex: {
     cmd: "codex",
     effort: "xhigh",
     id: "codex",
-    model: "gpt-5.5",
+    model: "gpt-6.3-astra",
     vendor: "openai"
   },
   // Grok (xAI) — the second cross-vendor lens. grok-4.6 (2026-08-12) is the
@@ -5327,7 +5332,7 @@ var VOICE_DEFAULTS = {
     cmd: "codex",
     effort: "high",
     id: "codex",
-    model: "gpt-5.5",
+    model: "gpt-6.3-astra",
     vendor: "openai"
   },
   grok: {
