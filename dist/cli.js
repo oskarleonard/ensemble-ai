@@ -1013,11 +1013,16 @@ import os2 from "os";
 import path3 from "path";
 var REVIEWERS_FILE = process.env.ENSEMBLE_REVIEWERS_FILE || path3.join(os2.homedir(), ".ensemble-ai", "reviewers.json");
 var REVIEWER_DEFAULTS = {
+  // A baked model name goes stale when the vendor retires it: gpt-5.5 was the default here
+  // until codex began refusing it ("not supported when using Codex with a ChatGPT account",
+  // codex-cli 0.177.4, 2026-12-14) — a zero-config codex seat then failed at spawn. When a
+  // codex seat fails with no review, check the models codex serves the account first (its
+  // `~/.codex/models_cache.json`, `visibility: "list"`) and move this default with it.
   codex: {
     cmd: "codex",
     effort: "xhigh",
     id: "codex",
-    model: "gpt-5.5",
+    model: "gpt-6.3-astra",
     vendor: "openai"
   },
   // Grok (xAI) — the second cross-vendor lens. grok-4.6 (2026-08-12) is the
@@ -3027,7 +3032,7 @@ var VOICE_DEFAULTS = {
     cmd: "codex",
     effort: "high",
     id: "codex",
-    model: "gpt-5.5",
+    model: "gpt-6.3-astra",
     vendor: "openai"
   },
   grok: {
@@ -12734,7 +12739,7 @@ async function runReviewMode(opts) {
 import fs29 from "fs";
 var GATE_VENDORS = /* @__PURE__ */ new Set(["anthropic", "codex"]);
 var CODEX_GATE_EFFORTS = /* @__PURE__ */ new Set(["low", "medium", "high", "xhigh", "max", "ultra"]);
-var CODEX_GATE_DEFAULTS = { effort: "xhigh", model: "gpt-5.6-sol" };
+var CODEX_GATE_DEFAULTS = { effort: "xhigh", model: "gpt-6.3-astra" };
 function nonEmptyStr3(v) {
   return typeof v === "string" && v.trim() ? v.trim() : null;
 }
@@ -15053,7 +15058,7 @@ Options:
                         ladder (anthropic: low|medium|high|xhigh|max \xB7 codex: low..xhigh|max|ultra);
                         an unknown value is ignored (\`ensemble-ai config\` shows the seat)
   --gate-vendor <v>     WHO judges: anthropic (default \u2014 the claude -p gate) or codex (the same
-                        fenced codex runner the shadow trial proved; baked seat gpt-5.6-sol @
+                        fenced codex runner the shadow trial proved; baked seat gpt-6.3-astra @
                         xhigh). Chain: flag \u2192 voices.json \`gate.vendor\` \u2192 anthropic. With
                         --shadow-gate the shadow REVERSES automatically: a codex gate is shadowed
                         by the anthropic champion, and vice versa

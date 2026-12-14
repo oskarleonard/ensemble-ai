@@ -14,12 +14,12 @@ import {
 } from './types';
 
 describe('parseReviewers', () => {
-  it('returns the baked default (codex · gpt-5.5 · xhigh) when config is absent', () => {
+  it('returns the baked default (codex · gpt-6.3-astra · xhigh) when config is absent', () => {
     expect(parseReviewers(null).codex).toEqual({
       cmd: 'codex',
       effort: 'xhigh',
       id: 'codex',
-      model: 'gpt-5.5',
+      model: 'gpt-6.3-astra',
       vendor: 'openai',
     });
   });
@@ -34,12 +34,12 @@ describe('parseReviewers', () => {
 
   it('falls back to defaults for malformed field values (junk can’t break it)', () => {
     const r = parseReviewers({ codex: { effort: '', model: 123 } });
-    expect(r.codex.model).toBe('gpt-5.5');
+    expect(r.codex.model).toBe('gpt-6.3-astra');
     expect(r.codex.effort).toBe('xhigh');
   });
 
   it('ignores a non-object reviewer entry', () => {
-    expect(parseReviewers({ codex: 'nope' }).codex.model).toBe('gpt-5.5');
+    expect(parseReviewers({ codex: 'nope' }).codex.model).toBe('gpt-6.3-astra');
   });
 
   it('includes the baked Grok default (grok-4.6 · xhigh · xai · ensemble-review sandbox)', () => {

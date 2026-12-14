@@ -58,7 +58,7 @@ export const VOICE_DEFAULTS: Record<VoiceId, ResolvedVoiceConfig> = {
     cmd: 'codex',
     effort: 'high',
     id: 'codex',
-    model: 'gpt-5.5',
+    model: 'gpt-6.3-astra',
     vendor: 'openai',
   },
   grok: {
