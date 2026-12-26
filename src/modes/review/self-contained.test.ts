@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -811,6 +812,57 @@ describe('the execution settler stage — gate-tagged findings settled by runnin
     expect(out).toContain('[confirmed] codex#1');
   });
 
+  it('points the control run at the BRANCH POINT, not at the base tip, and hands the gate alone the PR discussion', async () => {
+    // A real repo, because the branch point is git's own answer: main moved on after the branch was cut.
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-settle-repo-'));
+    const git = (...args: string[]): string =>
+      execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd: repo, encoding: 'utf8' }).trim();
+    git('init', '-q', '-b', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'branch point');
+    const branchPoint = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '-b', 'topic');
+    git('commit', '-q', '--allow-empty', '-m', 'the change');
+    const head = git('rev-parse', 'HEAD');
+    git('checkout', '-q', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'main moved on');
+    const tip = git('rev-parse', 'HEAD');
+    git('checkout', '-q', '--detach', head);
+
+    const base = tmpTrail();
+    const runId = 'settle-control';
+    seedCoreTrail(base, runId, [stored('codex'), stored('grok')]);
+    persistGatePacket(base, runId, { diff: GATE_DIFF, headSha: head });
+    const gatePrompts: string[] = [];
+    const producerPrompts: string[] = [];
+    const { run } = makeRunner({ onGate: () => okRun(GATE_TAGGED) });
+    const settlerPrompts: string[] = [];
+    const conversation = { author: 'alice', items: [{ authored: [{ by: 'bob', text: 'The retry has no upper bound.' }], by: 'bob', key: 'C1', kind: 'comment' as const, text: 'The retry has no upper bound.', url: null }], omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null };
+    const res = await runClaudeReviewLayer({
+      ...layerOpts(base, runId, async (p) => {
+        (p.startsWith('You are the VERIFIED GATE') ? gatePrompts : producerPrompts).push(p);
+        return run(p);
+      }),
+      base: { ref: 'main', sha: null, tip },
+      conversation,
+      expectedHeadSha: head,
+      settlerRun: async (prompt) => {
+        settlerPrompts.push(prompt);
+        return okRun(SETTLED.replace('"outcome"', '"control":"differs","outcome"'));
+      },
+      worktree: repo,
+    });
+    expect(settlerPrompts[0]).toContain(`git show ${branchPoint}:<path>`);
+    expect(settlerPrompts[0]).not.toContain(tip);
+    expect(res.gateVerdicts.find((v) => v.findingId === 'codex#1')?.settlement).toMatchObject({ control: 'differs', outcome: 'confirmed' });
+    // The settler rewrote the trail without losing the run's base block.
+    const trail = JSON.parse(fs.readFileSync(path.join(reviewDir(base, runId), 'gate-verdicts.json'), 'utf8'));
+    expect(trail.base).toMatchObject({ behindBy: 1, branchPoint });
+    expect(gatePrompts[0]).toContain('The retry has no upper bound.');
+    expect(producerPrompts.length).toBeGreaterThan(0);
+    for (const p of [...producerPrompts, ...settlerPrompts]) expect(p).not.toContain('The retry has no upper bound.');
+    fs.rmSync(repo, { force: true, recursive: true });
+  });
+
   it('a tagged finding with NO worktree is a LOUD skip, never a silent unverified', async () => {
     const base = tmpTrail();
     const runId = 'settle-skip';
@@ -1180,7 +1232,7 @@ describe('runProductStage — the documents vs the change, its quotes verified a
     expect(rec).toMatchObject({ docRef: { key: 'ACME-12', quote: STATUS }, docVerified: true, downgradeReason: null, effectiveVerdict: 'agree', postableStatus: 'postable', severity: 'medium' });
     expect(rec?.postableBody?.endsWith('\n\n**Doc:** ACME-12 — "2. Suspend writes the status “suspended” to the member record."')).toBe(true);
     const trail = JSON.parse(fs.readFileSync(path.join(dir, 'gate-verdicts.json'), 'utf8'));
-    expect(trail.schemaVersion).toBe(13);
+    expect(trail.schemaVersion).toBe(14);
     expect(trail.verdicts.find((v: { findingId: string }) => v.findingId === 'product#1').docVerified).toBe(true);
     expect(renderClaudeLayer(res).join('\n')).toContain('product seat — read the change against the product docs');
     fs.rmSync(base, { force: true, recursive: true });

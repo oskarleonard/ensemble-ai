@@ -186,6 +186,58 @@ describe('runRegate — heal a dead gate from the persisted trail, no reviewer r
     expect((synth.gateVerdicts as unknown[]).length).toBe(3);
   });
 
+  describe("the settler's receipts, which a regate cannot re-earn", () => {
+    type Row = { file: string; findingId: string; line: number; reason: string; settlement?: unknown; title: string };
+    const receipt = (findingId: string): object => ({ command: 'npm test -- x', control: 'same', findingId, outcome: 'refuted', reason: 'the guard holds', receipt: 'ok 3' });
+    const BOTH = { 'codex#1': receipt('codex#1'), 'grok#1': receipt('grok#1') };
+    const trailPath = (base: string, runId: string): string => path.join(reviewDir(base, runId), 'gate-verdicts.json');
+    const read = (base: string, runId: string): { base?: unknown; verdicts: Row[] } => JSON.parse(fs.readFileSync(trailPath(base, runId), 'utf8'));
+    // A gated run whose settler then attached a receipt to both records, with no `base` block in the
+    // trail (a run with no base tip).
+    async function settledRun(over: Partial<Row> = {}): Promise<{ base: string; runId: string }> {
+      const { base, runId } = seedRun();
+      await runRegate({ baseDir: base, gateConfig: CFG, run: async () => okRun(GATE), runId });
+      const trail = read(base, runId);
+      expect(trail.base).toBeUndefined();
+      const verdicts = trail.verdicts.map((v) => ({ ...v, settlement: receipt(v.findingId), ...(v.findingId === 'codex#1' ? over : {}) }));
+      fs.writeFileSync(trailPath(base, runId), JSON.stringify({ ...trail, verdicts }));
+      return { base, runId };
+    }
+    const receipts = (rows: Row[]): Record<string, unknown> => Object.fromEntries(rows.map((v) => [v.findingId, v.settlement]));
+
+    it('stay on the same claim, in the trail and in the synthesis fold', async () => {
+      const { base, runId } = await settledRun();
+      const res = await runRegate({ baseDir: base, gateConfig: CFG, run: async () => okRun(GATE), runId });
+      expect(receipts(read(base, runId).verdicts)).toEqual(BOTH);
+      expect(receipts(res.verdicts as unknown as Row[])).toEqual(BOTH);
+      const synth = JSON.parse(fs.readFileSync(path.join(reviewDir(base, runId), 'claude-synthesis.json'), 'utf8')) as { gateVerdicts: Row[] };
+      expect(receipts(synth.gateVerdicts)).toEqual(BOTH);
+    });
+
+    it('stay when the regate itself dies: the experiment still ran', async () => {
+      const { base, runId } = await settledRun();
+      const res = await runRegate({ baseDir: base, gateConfig: CFG, run: async () => okRun('not an envelope'), runId });
+      expect(res.ok).toBe(false);
+      expect(receipts(read(base, runId).verdicts)).toEqual(BOTH);
+    });
+
+    it('are dropped where the seat now says something else under that id, and only there', async () => {
+      const { base, runId } = await settledRun({ title: 'what codex#1 said before it was re-run' });
+      await runRegate({ baseDir: base, gateConfig: CFG, run: async () => okRun(GATE), runId });
+      expect(receipts(read(base, runId).verdicts)).toEqual({ ...BOTH, 'codex#1': undefined });
+    });
+
+    it('--only-seat leaves the other seats exactly as they were, receipts included', async () => {
+      const { base, runId } = await settledRun();
+      const before = read(base, runId).verdicts.find((v) => v.findingId === 'codex#1');
+      const ONLY = JSON.stringify({ schemaVersion: 1, synthesis: { agreements: [], bottomLine: 'one seat', disagreements: [] }, verdicts: [{ findingId: 'grok#1', reason: 'second reading', verdict: 'agree' }] });
+      await runRegate({ baseDir: base, gateConfig: CFG, onlySeat: 'grok', run: async () => okRun(ONLY), runId });
+      const after = read(base, runId).verdicts;
+      expect(after.find((v) => v.findingId === 'codex#1')).toEqual(before);
+      expect(after.find((v) => v.findingId === 'grok#1')).toMatchObject({ reason: 'second reading', settlement: receipt('grok#1') });
+    });
+  });
+
   it('--only-seat for a seat the trail does not hold refuses before any spawn', async () => {
     const { base, runId } = seedRun();
     let spawned = 0;
@@ -204,6 +256,16 @@ describe('runRegate — heal a dead gate from the persisted trail, no reviewer r
     const bare: string[] = [];
     await runRegate({ baseDir: base, gateConfig: CFG, run: async (p) => (bare.push(p), okRun(GATE)), runId });
     expect(bare[0]).not.toContain("## The author's stated intent");
+  });
+
+  it('shows the gate the PR discussion it is handed, and pins it in the trail under the keys the records cite', async () => {
+    const { base, runId } = seedRun();
+    const conversation = { author: 'alice', items: [{ authored: [{ by: 'bob', text: 'The retry has no upper bound.' }], by: 'bob', key: 'C1', kind: 'comment' as const, text: 'The retry has no upper bound.', url: null }], omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null };
+    const seen: string[] = [];
+    await runRegate({ baseDir: base, conversation, gateConfig: CFG, run: async (p) => (seen.push(p), okRun(GATE)), runId });
+    expect(seen[0]).toContain('The retry has no upper bound.');
+    const artifact = JSON.parse(fs.readFileSync(path.join(reviewDir(base, runId), 'pr-conversation.json'), 'utf8')) as { items: unknown[] };
+    expect(artifact.items).toEqual([{ by: 'bob', key: 'C1', kind: 'comment', text: 'The retry has no upper bound.', url: null }]);
   });
 
   it('a gate that times out AGAIN stays fail-closed and reports ok:false', async () => {

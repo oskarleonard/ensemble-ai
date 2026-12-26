@@ -470,3 +470,119 @@ describe('summary body — counts, corroboration, honest footer', () => {
     expect(payload.comments[0]).toMatchObject({ line: 42, path: 'src/b.ts', side: 'RIGHT' });
   });
 });
+
+// What the renderer produced for these three records before trail v14, line by line.
+const PRE_V14_BODY = [
+  '## 🔭 ensemble-ai — cross-vendor review',
+  '<!-- ensemble-ai:staged-review v1 -->',
+  '',
+  'Reviewed at `abc` by 3 reviewer(s): codex, grok.',
+  '',
+  '- **1** verified bug(s) commented inline',
+  '- **0** one-click suggestion(s)',
+  '- **1** structural simplification(s)',
+  '- **1** further verified finding(s) without a line anchor',
+  '',
+  '<details>',
+  '<summary>1 structural simplification opportunity (verified)</summary>',
+  '',
+  '**[medium]** Off-by-one — `src/a.ts:10`',
+  '',
+  'The loop reads one past the end.',
+  '',
+  '<sub>flagged by 1 of 3 reviewers · gate: agree</sub>',
+  '<!-- ensemble-ai:finding {"anchors":{"file":"src/a.ts","line":10},"corroborators":[],"findingId":"grok#1","fixStatus":"keep","severity":"medium","verdict":"agree"} -->',
+  '',
+  '---',
+  '',
+  '</details>',
+  '',
+  '<details>',
+  '<summary>1 further verified finding(s)</summary>',
+  '',
+  '**[medium]** Off-by-one — `src/a.ts:10`',
+  '',
+  'The loop reads one past the end.',
+  '',
+  '<sub>flagged by 1 of 3 reviewers · gate: agree</sub>',
+  '<!-- ensemble-ai:finding {"anchors":{"file":"src/a.ts","line":10},"corroborators":[],"findingId":"grok#2","fixStatus":"keep","severity":"medium","verdict":"agree"} -->',
+  '',
+  '---',
+  '',
+  '</details>',
+  '',
+  '---',
+  '<sub>Cross-vendor AI review by [ensemble-ai](https://github.com/oskarleonard/ensemble-ai) — codex · grok. Every finding above was gate-verified against the diff at `abc`; claims the gate could not ground were dropped, not posted. Deduped across reviewers, so one issue is one comment.</sub>',
+].join('\n');
+
+// ── Trail v14: already raised, and the docs class ─────────────────────────────────────
+describe('a finding already raised on the PR is listed with its link, never a second thread', () => {
+  const raised: NonNullable<GateVerdictRecord['raised']> = {
+    authorReplied: true, by: 'bob', commentId: 77, kind: 'thread', outdated: false, quote: 'reads one past the end', ref: 'T3', resolved: false,
+    url: 'https://github.com/octo/widgets/pull/7#discussion_r77',
+  };
+  const body = (records: GateVerdictRecord[]): string => renderSummaryBody({ headSha: 'abc', plan: plan(records), reviewerIds: ['codex', 'grok'] });
+
+  it('leaves every placed tier, and takes no suggestion slot from a new finding', () => {
+    const fix = { replacement: 'const x = 1;' };
+    const p = plan(
+      [
+        rec({ findingId: 'codex#1', postableSuggestion: fix, raised, severity: 'high' }),
+        rec({ findingId: 'codex#2', postableSuggestion: fix, severity: 'low' }),
+        rec({ findingId: 'grok#1', postableClass: 'quality', raised }),
+        rec({ anchorSide: null, findingId: 'grok#2', raised }),
+      ],
+      resolvePosture({ suggestionCap: 1 })
+    );
+    expect(p.inline.map((i) => [i.record.findingId, i.suggestion !== null])).toEqual([['codex#2', true]]);
+    expect(p.raised.map((r) => r.findingId)).toEqual(['codex#1', 'grok#1', 'grok#2']);
+    expect(p.counts).toMatchObject({ inline: 1, quality: 0, raised: 3, unanchored: 0 });
+  });
+
+  it('is one collapsed section: the finding, its link and the host facts, once each, with no @mention', () => {
+    const b = body([rec({ findingId: 'codex#1', raised }), rec({ findingId: 'codex#2' })]);
+    expect(b).toContain('<summary>Already raised on this PR (1)</summary>');
+    expect(b).toContain(
+      '- **[medium]** Off-by-one — `src/a.ts:10` — [review thread](https://github.com/octo/widgets/pull/7#discussion_r77) (by `bob`, unresolved, the author answered)'
+    );
+    expect(b).not.toContain('@bob');
+    expect(parseTrailerIds(b)).toEqual(['codex#1']);
+    // A thread nobody can link still names what it is.
+    expect(body([rec({ findingId: 'codex#1', raised: { by: '', kind: 'description', quote: 'q', ref: 'D', url: 'javascript:alert(1)' } })])).toContain('`src/a.ts:10` — PR description\n');
+  });
+
+  it('a review with only raised findings does not claim there were no verified bugs', () => {
+    const b = body([rec({ findingId: 'codex#1', raised })]);
+    expect(b).not.toContain('No verified bugs');
+    expect(b).toContain('Nothing new to comment inline: every verified finding is already raised on this PR.');
+  });
+
+  it('an unverified finding stays unposted, raised or not', () => {
+    expect(plan([rec({ findingId: 'codex#1', postableBody: null, postableStatus: 'not-postable', raised })]).raised).toEqual([]);
+  });
+
+  // The exact body from before the field and the class existed: no raised and no docs record may move a byte.
+  it('NO raised record ⇒ the body is byte-identical to the pre-v14 one', () => {
+    const p = plan([rec({ findingId: 'codex#1' }), rec({ findingId: 'grok#1', postableClass: 'quality' }), rec({ anchorSide: null, findingId: 'grok#2' })]);
+    expect(p.counts).toEqual({ inline: 1, quality: 1, reviewersRun: 3, suggestions: 0, unanchored: 1 });
+    expect(renderSummaryBody({ headSha: 'abc', plan: p, reviewerIds: ['codex', 'grok'] })).toBe(PRE_V14_BODY);
+  });
+});
+
+describe('class docs is placed like a bug and counted as what it is', () => {
+  it('goes inline, and the summary does not call it a bug', () => {
+    const p = plan([rec({ findingId: 'codex#1' }), rec({ findingId: 'grok#1', postableClass: 'docs' })]);
+    expect(p.inline.map((i) => i.record.findingId)).toEqual(['codex#1', 'grok#1']);
+    const b = renderSummaryBody({ headSha: 'abc', plan: p, reviewerIds: ['codex'] });
+    expect(b).toContain('- **1** verified bug(s) commented inline\n- **1** wrong doc(s) or comment(s), commented inline\n');
+  });
+
+  it('obeys the severity floor and the anchor rule, exactly as a bug does', () => {
+    const p = plan(
+      [rec({ findingId: 'a#1', postableClass: 'docs', severity: 'low' }), rec({ anchorSide: 'old', findingId: 'b#1', postableClass: 'docs' })],
+      resolvePosture({ inlineSeverityFloor: 'medium' })
+    );
+    expect(p.inline).toEqual([]);
+    expect(p.unanchored.map((r) => r.findingId)).toEqual(['b#1', 'a#1']);
+  });
+});

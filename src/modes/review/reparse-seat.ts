@@ -14,6 +14,7 @@ import { verdictCounts } from './gate';
 import { readGatePacketHeadSha } from './gate-hunks';
 import { EVIDENCE_MANIFEST_FILE } from './evidence-manifest';
 import type { HistoryPacket } from './history-packet';
+import type { PrConversation } from './pr-conversation';
 import { readConventionPathsFromTrail, type RegateOptions, type RegateResult, runRegate } from './regate';
 import { acquireReseatLock, foldSynthesis, rerenderOverview } from './reseat';
 import {
@@ -197,6 +198,10 @@ export function reparseRefusal(baseDir: string, runId: string, seat: ReparseSeat
 export interface ReparseSeatOptions {
   baseDir: string;
   conventionPaths?: string[];
+  // The two PR inputs of the regate over the union, as `reseat` hands them to the other seats: the
+  // PR's own title + body, and what is already said on it. Absent ⇒ that clause is not rendered.
+  conversation?: PrConversation;
+  directive?: string;
   gateConfig: ResolvedVoiceConfig;
   // RE-RUN only (a reply the re-read cannot heal, with a pinned prompt on disk): the claude reviewer
   // seat to spawn, the history packet the CLI rebuilt for the fresh worktree (absent ⇒ the seat
@@ -426,6 +431,8 @@ async function rerunUnderLock(opts: ReparseSeatOptions, pre: RerunReady, seatCon
   const gate = await (opts.regate ?? runRegate)({
     baseDir,
     conventionPaths: opts.conventionPaths ?? readConventionPathsFromTrail(baseDir, runId),
+    ...(opts.conversation ? { conversation: opts.conversation } : {}),
+    ...(opts.directive ? { directive: opts.directive } : {}),
     gateConfig: opts.gateConfig,
     log,
     ...(opts.premise ? { premise: true } : {}),
@@ -522,6 +529,8 @@ async function reparseUnderLock(opts: ReparseSeatOptions, pre: ReparseReady): Pr
   const gate = await (opts.regate ?? runRegate)({
     baseDir,
     conventionPaths: opts.conventionPaths ?? readConventionPathsFromTrail(baseDir, runId),
+    ...(opts.conversation ? { conversation: opts.conversation } : {}),
+    ...(opts.directive ? { directive: opts.directive } : {}),
     gateConfig: opts.gateConfig,
     log,
     ...(opts.premise ? { premise: true } : {}),

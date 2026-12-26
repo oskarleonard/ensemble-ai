@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { clusterPostable } from './gate-dedup';
+import { clusterPostable, shareRaised } from './gate-dedup';
 import type { GateVerdictRecord } from './gate';
 
 function rec(over: Partial<GateVerdictRecord> & { findingId: string }): GateVerdictRecord {
@@ -112,5 +112,61 @@ describe('clusterPostable — dedup by selection', () => {
     const a = clusterPostable(input).find((r) => r.cluster?.primary)?.findingId;
     const b = clusterPostable(input).find((r) => r.cluster?.primary)?.findingId;
     expect(a).toBe(b);
+  });
+});
+
+describe('shareRaised — a point the PR already carries, marked on the duplicate alone', () => {
+  const raised = (ref: string): NonNullable<GateVerdictRecord['raised']> => ({
+    by: 'bob', commentId: 7, kind: 'thread', quote: 'treats any TypeError as a connectivity failure', ref, url: `https://github.com/octo/widgets/pull/7#${ref}`,
+  });
+  const refs = (records: GateVerdictRecord[]): Record<string, string | undefined> =>
+    Object.fromEntries(records.map((r) => [r.findingId, r.raised?.ref]));
+  // Two postable reports of one defect. The election is clusterPostable's own, so the test reads it back.
+  const pair = (over: { member?: Partial<GateVerdictRecord>; primary?: Partial<GateVerdictRecord> }): { member: string; out: GateVerdictRecord[]; primary: string } => {
+    const rows = [rec({ findingId: 'codex#1', line: 19, postableBody: NET }), rec({ findingId: 'grok#1', line: 19, postableBody: NET })];
+    const primary = clusterPostable(rows).find((r) => r.cluster?.primary)!.findingId;
+    const member = rows.find((r) => r.findingId !== primary)!.findingId;
+    const out = shareRaised(clusterPostable(rows.map((r) => ({ ...r, ...(r.findingId === primary ? over.primary : over.member) }))));
+    expect(out.find((r) => r.cluster?.primary)?.findingId).toBe(primary);
+    return { member, out, primary };
+  };
+  const pointer = (over: Partial<GateVerdictRecord> = {}): GateVerdictRecord =>
+    rec({ duplicateOf: 'codex#1', effectiveVerdict: 'unverified', findingId: 'grok#1', postableStatus: 'not-postable', ...over });
+
+  it('from a non-primary cluster member onto the primary, every fact with it', () => {
+    const { member, out, primary } = pair({ member: { raised: raised('T1') } });
+    expect(refs(out)).toEqual({ [member]: 'T1', [primary]: 'T1' });
+    expect(out.find((r) => r.findingId === primary)?.raised).toEqual(raised('T1'));
+  });
+
+  it('from an unverified duplicate onto the finding it names', () => {
+    expect(refs(shareRaised([rec({ findingId: 'codex#1' }), pointer({ raised: raised('T2') })]))).toEqual({ 'codex#1': 'T2', 'grok#1': 'T2' });
+  });
+
+  it('through both: the named finding is itself a member, and the primary is what posts', () => {
+    const { member, out, primary } = pair({});
+    const all = shareRaised([...out, pointer({ duplicateOf: member, findingId: 'claude#1', raised: raised('T3') })]);
+    expect(refs(all)).toEqual({ 'claude#1': 'T3', [member]: 'T3', [primary]: 'T3' });
+  });
+
+  it('a primary with its own keeps it, and the first of several duplicates wins', () => {
+    const own = pair({ member: { raised: raised('T1') }, primary: { raised: raised('T9') } });
+    expect(refs(own.out)).toEqual({ [own.member]: 'T1', [own.primary]: 'T9' });
+    const two = shareRaised([rec({ findingId: 'codex#1' }), pointer({ raised: raised('T2') }), pointer({ findingId: 'grok#2', raised: raised('T4') })]);
+    expect(refs(two)['codex#1']).toBe('T2');
+  });
+
+  it('never travels the other way, onto a dismissal, or along a pointer a verified finding carries', () => {
+    const down = pair({ primary: { raised: raised('T9') } });
+    expect(refs(down.out)[down.member]).toBeUndefined();
+    const dismissed = shareRaised([rec({ effectiveVerdict: 'false', findingId: 'codex#1' }), pointer({ raised: raised('T2') })]);
+    expect(refs(dismissed)['codex#1']).toBeUndefined();
+    const verified = shareRaised([rec({ findingId: 'codex#1' }), pointer({ effectiveVerdict: 'agree', raised: raised('T2') })]);
+    expect(refs(verified)['codex#1']).toBeUndefined();
+  });
+
+  it('nothing raised ⇒ the same array', () => {
+    const rows = clusterPostable([rec({ findingId: 'codex#1' }), pointer()]);
+    expect(shareRaised(rows)).toBe(rows);
   });
 });

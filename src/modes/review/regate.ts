@@ -8,6 +8,7 @@ import { runClaudeReviewVoice } from './claude';
 import { type GateBaseTrail, type GateVerdictRecord, runGate, writeGateVerdictsTrail } from './gate';
 import { readGatePacketHeadSha } from './gate-hunks';
 import { worktreeReader, conventionsAwareReader } from './holistic-gate';
+import type { PrConversation } from './pr-conversation';
 import { readTrailJson } from './trail-io';
 import {
   GATE_WORKTREE_TIMEOUT_MS,
@@ -45,6 +46,10 @@ export interface RegateOptions {
   // stated intent the review's gate had (a product finding's "does this PR claim it" rests on it).
   // Absent ⇒ no stated-intent clause, the pre-parity regate.
   directive?: string;
+  // The PR's discussion, fetched again by the CLI for the same reason: a re-judged run must not post
+  // what the review's gate knew was already raised. It is today's discussion, which is the one that
+  // counts, since only what is on the PR now can be repeated there. Absent ⇒ no clause.
+  conversation?: PrConversation;
   // Re-gate ONE seat's findings only (`--only-seat product`): the gate runs over that seat's
   // persisted review alone, and its records REPLACE that seat's in the prior gate-verdicts.json —
   // every other seat's verdict (posted ones included) and the base block stay as they were, and the
@@ -140,17 +145,19 @@ export async function runRegate(opts: RegateOptions): Promise<RegateResult> {
 
   // Base drift (trail v12): a regate carries the REVIEW-TIME facts forward (the head is unchanged,
   // the base is not) — read before runGate overwrites the trail.
-  // Read before runGate overwrites the trail: the drift block for every regate, and the OTHER
-  // seats' records when only one seat is re-gated.
+  // Read before runGate overwrites the trail: the drift block and the settler's receipts for every
+  // regate, and the OTHER seats' records when only one seat is re-gated.
   const priorDrift = readTrailJson<{ base?: GateBaseTrail | null; verdicts?: GateVerdictRecord[] }>(opts.baseDir, opts.runId, 'gate-verdicts.json');
   const conventionsFile = opts.worktree ? readConventionsFileFromTrail(opts.baseDir, opts.runId, opts.worktree) : null;
   if (opts.worktree && !conventionsFile) log('regate: no engine-written conventions file in this worktree — gathered-doc citations verify from the tree only');
   const gate = await runGate({
     baseDir: opts.baseDir,
     config: opts.gateConfig,
+    ...(opts.conversation ? { conversation: opts.conversation } : {}),
     ...(opts.directive ? { directive: opts.directive } : {}),
     expectedHeadSha: headSha,
-    ...(priorDrift?.base ? { priorDrift } : {}),
+    // Also without a `base` block (a run with no base tip): its records still hold the receipts.
+    ...(priorDrift ? { priorDrift } : {}),
     ...(opts.worktree
       ? {
           gateEvidence: 'worktree' as const,

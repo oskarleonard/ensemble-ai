@@ -13,7 +13,7 @@ import { isUsageLimitFailure } from './claude';
 import type { EvidenceClass } from './evidence';
 import { execGit } from './git-exec';
 import type { GitRun } from './worktree';
-import { type ClusterInfo, clusterPostable } from './gate-dedup';
+import { type ClusterInfo, clusterPostable, shareRaised } from './gate-dedup';
 import { activePremiseClusters, renderGatePrompt } from './gate-prompt';
 import {
   type Hunk,
@@ -59,6 +59,17 @@ import {
 } from './holistic-gate';
 import { applyProductPolicy, checkProductFinding, isProductRecord, type ProductCheck, type ProductGateDeps } from './product-gate';
 import { indexProductDocs, PRODUCT_DOCS_TRAIL_FILE } from './product-docs';
+import {
+  conversationArtifact,
+  hasRaisedInput,
+  PR_CONVERSATION_TEXT_FILE,
+  PR_CONVERSATION_TRAIL_FILE,
+  type PrConversation,
+  type RaisedContext,
+  type RaisedPoint,
+  verifyRaised,
+} from './pr-conversation';
+import { type FindingReach, parseReach, REACH_SIZES } from './reach';
 import {
   fallbackReviewSynthesis,
   parseAgreements,
@@ -115,6 +126,12 @@ export const DOWNGRADE_REASONS = [
   // corroborated by an `as never` fixture led the gate to confirm a finding the backend's own
   // contract (a closed DB/API enum) refutes.
   'external-testimony',
+  // ADDITIVE (trail v14): the gate sent "agree" while ALSO flagging that the defect depends on what a
+  // THIRD-PARTY PACKAGE's own code does, and it never opened that code. A manifest range, a
+  // `peerDependencies` entry and a lockfile line say what a package declares, not that the code path
+  // is reached: a confirmed "this import will fail" was refuted by one grep of the published package.
+  // Same fail-closed shape as external-testimony. The settler then reads the package (settler.ts).
+  'dependency-code',
   // ADDITIVE (scope, 2026-10-14): the gate confirmed a finding whose cite is OUT-OF-DIFF and named
   // no hunk of THIS diff that the defect depends on — so the defect would exist with the PR
   // reverted. True at the head, not caused by the change: a stale branch, a teammate's fix already
@@ -171,14 +188,16 @@ export const GATE_ENVELOPE_SCHEMA_VERSION = 1;
 // a RIGHT anchor is a 422 that fails the whole staged review. Additive, same as v3.
 // v5: adds `tldr` — additive, same contract as v3/v4. A v4 reader that ignores unknown keys reads a
 // v5 record unchanged, and a v4 trail read by a v5 consumer simply has no `tldr` (⇒ null). NOTHING
-// in this engine reads a trail's schemaVersion back — writeGateVerdictsTrail is the only toucher,
-// and a regate REWRITES the file from a fresh gate run rather than loading the old one — so every
+// in this engine reads a trail's schemaVersion back — writeGateVerdictsTrail only stamps it, and a
+// regate, which does load the old trail (the drift labels, the settlements, the other seats' records
+// under --only-seat), takes each field by name and lives without it when it is absent — so every
 // bump is a CONSUMER contract: a host reading gate-verdicts.json must accept 4 and 5 alike (and
 // treat an absent `tldr` as null), never equality-check against the current constant.
 // v6: adds `settlement` — the EXECUTION SETTLER's verdict-by-running for a finding the gate tagged
 // `execution-decidable:` (settler.ts). Additive like v5; absent on every record the settler did not
-// touch, and on every run where it did not fire. NOTE: a regate rewrites this trail from a fresh
-// gate run, so settlements are dropped by a regate (the settler runs in the full pipeline only).
+// touch, and on every run where it did not fire. NOTE: the settler runs in the full pipeline only, so
+// a regate earns none; it carries each one onto the fresh record that still makes the same claim and
+// drops the rest (carrySettlements).
 // v7: adds `verifyRequested` — the gate's opt-in ask to upgrade a CONFIRMED finding to an executed
 // receipt (honored by the settler under --verify-confirmed). Additive, same contract as v5/v6.
 // v8: adds `duplicateOf` / `duplicates` — the gate's mechanized cross-reviewer duplicate pointer
@@ -214,7 +233,13 @@ export const GATE_ENVELOPE_SCHEMA_VERSION = 1;
 // pinned product-docs.md names), and five downgrade reasons (doc-key-unknown · stale-doc ·
 // doc-quote-not-found · doc-quote-non-normative · code-site-missing). Additive like v5-v12: absent on
 // every other record, so a reader that ignores unknown keys reads every other record unchanged.
-export const GATE_TRAIL_SCHEMA_VERSION = 13;
+// v14: the checks an operator used to do by hand before posting. Adds `raised` (an item of the PR's
+// discussion already makes this point; quote and facts verified by the host, pr-conversation.ts),
+// `reach` (who hits it, reach.ts), a second `premise` value `dependency-code` and its downgrade
+// reason, the postable class `docs`, `settlement.control` (did the base show the same result?), and
+// the reason prefix `manual-test:`. Additive like v5-v13, and a v13 record is a valid v14 record: only
+// the `dependency-code` downgrade moves a verdict, and nothing moves a severity or the exit gate.
+export const GATE_TRAIL_SCHEMA_VERSION = 14;
 
 const REASON_CAP = 700;
 const CITATION_CAP = 500;
@@ -472,8 +497,8 @@ export interface RawVerdictEntry {
   // finding (typically because this one's hunk is unavailable while the other's is shown). The
   // host validates the pointer and threads this finding's claim onto the primary's record.
   duplicateOf?: string;
-  // Where this finding may land on a foreign PR: `bug` (inline) or `quality` (collapsed section).
-  // Absent / unrecognized ⇒ the host defaults to `bug`.
+  // Where this finding may land on a foreign PR: `bug` / `docs` (inline) or `quality` (collapsed
+  // section). Absent / unrecognized ⇒ the host defaults to `bug`.
   class?: PostableClass;
   // HOLISTIC-lens verdicts only (spec §4): the conventions-doc citation that may lift the MED
   // severity cap, and the two sites an `agree` must quote. Both are re-verified against the tree
@@ -490,11 +515,14 @@ export interface RawVerdictEntry {
   // never posted). Parsed strictly — malformed/over-cap ⇒ absent.
   kernel?: VerifiedKernel;
   sites?: HolisticSite[]; // holistic only — the reinvention in the diff + the pattern's home
-  // Premise-provenance flag: the finding's load-bearing premise is an EXTERNAL-system runtime
-  // claim whose only support is in-repo testimony (a comment / doc / type-escape fixture). Only
-  // the literal 'external-testimony' is honored. Carried on partial/unverified; an "agree"
-  // bearing it is host-downgraded (see reconcileGateVerdicts).
+  // Premise-provenance flag: what the finding's load-bearing premise rests on when it is not code the
+  // gate read. Only the literals in PREMISE_FLAGS are honored. Carried on partial/unverified; an
+  // "agree" bearing one is host-downgraded (see reconcileGateVerdicts).
   premise?: string;
+  // Trail v14, both kept RAW here and validated in reconcile, where a drop can say why: the item of
+  // the PR's discussion that already makes this point ({ref, quote}), and who hits the bug.
+  raised?: unknown;
+  reach?: unknown;
   // Trail v11: for a finding whose cite is OUT-OF-DIFF, the line INSIDE the diff that makes the
   // untouched code wrong — or the literal 'none' (the defect stands without this PR). The host
   // resolves the pointer against the pinned hunks; see findingScope.
@@ -567,11 +595,21 @@ function parseVerdicts(v: unknown): RawVerdictEntry[] {
       ...(e.verify === 'run' ? { verify: 'run' } : {}),
       // Only the literal value is honored — an unrecognized premise class parses to absent, so a
       // creative model cannot mint new provenance semantics the host has never reasoned about.
-      ...(e.premise === 'external-testimony' ? { premise: 'external-testimony' } : {}),
+      ...(parsePremise(e.premise) ? { premise: parsePremise(e.premise) } : {}),
+      ...(e.raised !== undefined && e.raised !== null ? { raised: e.raised } : {}),
+      ...(e.reach !== undefined && e.reach !== null ? { reach: e.reach } : {}),
       ...(parseDependsOn(e.dependsOn) !== undefined ? { dependsOn: parseDependsOn(e.dependsOn) } : {}),
     });
   }
   return out;
+}
+
+// What a load-bearing premise may be flagged as (trail v9, widened in v14). Each value is also the
+// DowngradeReason an "agree" carrying it falls to.
+export const PREMISE_FLAGS = ['external-testimony', 'dependency-code'] as const;
+export type PremiseFlag = (typeof PREMISE_FLAGS)[number];
+function parsePremise(v: unknown): PremiseFlag | undefined {
+  return PREMISE_FLAGS.find((p) => p === v);
 }
 
 // The gate's dependency pointer for an out-of-diff cite (trail v11). Only the two exact shapes are
@@ -696,6 +734,27 @@ export function carryBaseDrift(
   return { base: prior.base ?? null, records: out };
 }
 
+// What makes two records the same claim across two gate runs. The id alone does not: a reseat renumbers
+// a seat's findings, so `grok#2` can be another defect afterwards, and a receipt under a claim it never
+// tested is worse than no receipt.
+const SAME_CLAIM = ['reviewer', 'file', 'line', 'title'] as const;
+
+// The settler does not run on a regate, and the regate writes every record afresh. The receipts of the
+// run's own experiments would go with them, and with a receipt the reason to hold a refuted finding or
+// to trust a confirmed one. The head is the same commit, so what was proven on it still holds: carry each
+// settlement onto the record that still makes the claim it settled.
+export function carrySettlements(
+  records: GateVerdictRecord[],
+  prior: { verdicts?: GateVerdictRecord[] } | null | undefined
+): GateVerdictRecord[] {
+  const settled = new Map((prior?.verdicts ?? []).filter((v) => v.settlement).map((v) => [v.findingId, v] as const));
+  if (settled.size === 0) return records;
+  return records.map((r) => {
+    const was = settled.get(r.findingId);
+    return was && SAME_CLAIM.every((k) => was[k] === r[k]) ? { ...r, settlement: was.settlement } : r;
+  });
+}
+
 // Rewrite the trail with updated records (the settler attaches settlements) WITHOUT losing the
 // run-level `base` block the gate wrote — a plain writeGateVerdictsTrail(records) would drop it,
 // and a later regate would then find no base and strip every drift label.
@@ -758,14 +817,24 @@ export function parseGateEnvelope(raw: string): EnvelopeFailure | ParsedGateEnve
 // settler already imports the record type — the reverse import would be a cycle).
 export const SETTLEMENT_OUTCOMES = ['confirmed', 'refuted', 'inconclusive'] as const;
 export type SettlementOutcome = (typeof SETTLEMENT_OUTCOMES)[number];
+// The CONTROL RUN (trail v14): the same probe against the PR's branch point. An experiment on the head
+// alone proves the behavior and not that THIS change brought it.
+//   differs: the base does not show the defect, so the change introduced it.
+//   same:    the base shows the same result, so the defect is not this change's.
+//   none:    no control was possible, and `reason` says why.
+export const SETTLEMENT_CONTROLS = ['differs', 'same', 'none'] as const;
+export type SettlementControl = (typeof SETTLEMENT_CONTROLS)[number];
 export interface SettlementRecord {
   // The decisive command, verbatim — enough for a human to re-run the experiment.
   command: string;
+  // Absent on a trail older than v14; the settler writes one on every settlement since.
+  control?: SettlementControl;
   findingId: string;
   outcome: SettlementOutcome;
   // One line: what the experiment showed (or why none was possible, on inconclusive).
   reason: string;
-  // The trimmed DECISIVE output lines the verdict rests on.
+  // The trimmed DECISIVE output lines the verdict rests on: the head run and, when there was one, the
+  // control run.
   receipt: string;
 }
 
@@ -826,11 +895,22 @@ export interface GateVerdictRecord {
   // gate, and it never crosses to a foreign PR. Absent on every other verdict.
   verifiedKernel?: VerifiedKernel;
   // Trail v9 (additive): the gate's premise-provenance flag. Present when the finding's
-  // load-bearing premise is an external-system runtime claim resting on in-repo testimony alone.
-  // On what the gate sent as "agree" the host has already fail-closed the verdict (see
-  // downgradeReason 'external-testimony'); on partial/unverified it is advisory — consumers
-  // should surface the weaker premise class rather than presenting the claim as fact.
-  premise?: 'external-testimony';
+  // load-bearing premise is an external-system runtime claim resting on in-repo testimony alone
+  // ('external-testimony'), or — trail v14 — when it depends on a third-party package's own code that
+  // the gate did not open ('dependency-code'). On what the gate sent as "agree" the host has already
+  // fail-closed the verdict (downgradeReason carries the same value); on partial/unverified it is
+  // advisory — consumers should surface the weaker premise class rather than presenting the claim as
+  // fact. A 'dependency-code' record is always a settle target (settler.ts).
+  premise?: PremiseFlag;
+  // Trail v14 (additive): an item of the PR's own discussion already makes this point — a thread, a
+  // review body, a PR comment, or the description. The quote was found by the HOST in that item as
+  // the gate saw it, and every other field is a fact from the API (pr-conversation.ts). It moves no
+  // verdict and no severity: it only holds the finding back from being posted a second time. Never on
+  // a `false`. `ref` is a key of the discussion THIS gate was shown (pr-conversation.json).
+  raised?: RaisedPoint;
+  // Trail v14 (additive, advisory): who hits a confirmed `bug` and through which path (reach.ts).
+  // Gate text, capped and defused; worktree evidence only.
+  reach?: FindingReach;
   rawVerdict: string | null; // exactly what the model returned (may be an invalid enum), null if none
   // Trail v11 (additive): the host's scope decision for an agree/partial — see FindingScope. Absent
   // on dismissals, on host-forced downgrades that never reached the rule, and on holistic records
@@ -932,6 +1012,9 @@ export function reconcileGateVerdicts(
     // The product seat's host checks (product-gate.ts): the pinned docs + the tree reader. Absent ⇒
     // any product record present fails closed (nothing to check its two halves against).
     product?: ProductGateDeps;
+    // The prior discussion the gate was shown (trail v14). Absent ⇒ a `raised` the model volunteered is
+    // dropped: there is nothing to check its quote against.
+    raised?: RaisedContext;
     // The scope rule's facts (trail v11): the pinned hunks and every path the change touches. Both
     // absent ⇒ every scope is 'unknown' and nothing is demoted — the pre-v11 behavior.
     packetHunks?: ReadonlyMap<string, Hunk[]>;
@@ -1012,16 +1095,22 @@ export function reconcileGateVerdicts(
     // verdict drops to unverified under its own machine-readable reason and never posts. On
     // partial/unverified the flag rides along as data (carried below); on a validated "false" it
     // is meaningless — the finding is dismissed regardless — so the false branch above ignores it.
-    const premise = e.premise === 'external-testimony' ? ('external-testimony' as const) : undefined;
+    // `dependency-code` (trail v14) is the same contradiction about a package: "confirmed", on code
+    // the gate says it did not open.
+    const premise = parsePremise(e.premise);
     if (premise && e.verdict === 'agree') {
       return {
         ...base,
         citation,
-        downgradeReason: 'external-testimony',
+        downgradeReason: premise,
         effectiveVerdict: 'unverified',
         premise,
         rawVerdict,
-        reason: e.reason || 'confirmed on in-repo testimony about an external system — fail-closed to unverified',
+        reason:
+          e.reason ||
+          (premise === 'dependency-code'
+            ? "confirmed on what a third-party package's code does without opening it — fail-closed to unverified"
+            : 'confirmed on in-repo testimony about an external system — fail-closed to unverified'),
       };
     }
     // `unverified` + an explicit `reference-not-found` cause: the gate says the thing this
@@ -1103,10 +1192,40 @@ export function reconcileGateVerdicts(
     };
   });
 
+  // THE TWO SELF-CHECK FIELDS (trail v14), attached in one pass after the verdicts are decided, so no
+  // branch above has to think about them and nothing they say can move a verdict. Keyed on what the
+  // gate SENT, not on the effective verdict: an agree the host failed closed (a package claim, a
+  // pre-existing cite) keeps both, because a settlement may still confirm it and a consumer then needs
+  // to know who it reaches and whether the PR already says it.
+  const checkedRecords = baseRecords.map((r): BaseRecord => {
+    const entries = byId.get(r.findingId) ?? [];
+    const e = entries.length === 1 ? entries[0] : undefined;
+    if (!e || !isGateVerdict(e.verdict) || (e.raised === undefined && e.reach === undefined)) return r;
+    const drop = (key: string, why: string): void => void warnings.push(`gate: "${key}" on ${r.findingId} dropped — ${why}`);
+    let raised: RaisedPoint | undefined;
+    if (e.raised !== undefined) {
+      // A dismissed finding has no point for a thread to share.
+      const v = e.verdict === 'false' ? { ok: false as const, why: 'a "false" verdict carries none' } : verifyRaised(e.raised, opts.raised);
+      if (v.ok) raised = v.raised;
+      else drop('raised', v.why);
+    }
+    let reach: FindingReach | undefined;
+    if (e.reach !== undefined) {
+      const isBug = (parsePostableClass(e.class) ?? 'bug') === 'bug';
+      if (gateEvidence !== 'worktree') drop('reach', 'a packet-fed gate cannot follow a caller out of its hunks');
+      else if ((e.verdict !== 'agree' && e.verdict !== 'partial') || !isBug) drop('reach', 'it rides an agree or partial of class "bug" only');
+      else {
+        reach = parseReach(e.reach) ?? undefined;
+        if (!reach) drop('reach', `it needs "who", "evidence" and a "size" of ${REACH_SIZES.join(' | ')}`);
+      }
+    }
+    return raised || reach ? { ...r, ...(raised ? { raised } : {}), ...(reach ? { reach } : {}) } : r;
+  });
+
   // Postable-text pass: agree/partial derive their exact PR text (verbatim / narrowed) from the
   // reviewer body + the gate's ops; everything else is not-postable. One place → one source of
   // truth for what may cross to a PR.
-  const postableRecords = baseRecords.map((r): GateVerdictRecord => {
+  const postableRecords = checkedRecords.map((r): GateVerdictRecord => {
     // false / unverified / every host-forced downgrade: not confirmed, so no TLDR is carried even
     // if the model volunteered one — a plain-English summary of a finding the host did NOT confirm
     // is exactly the un-grounded sentence this whole layer exists to keep off a PR.
@@ -1421,6 +1540,13 @@ export function renderGateVerdicts(
       out.push(
         `     [${r.effectiveVerdict}] ${r.findingId} [${r.severity}] ${where}  ${s(r.title).slice(0, 120)}${reason}${dg}${lens}`
       );
+      // Trail v14: the two facts that decide whether a true finding is worth posting. Their own lines,
+      // and only when present, so a run without them prints what it always did.
+      if (r.raised) {
+        const state = r.raised.kind === 'thread' ? ` · ${r.raised.resolved ? 'resolved' : 'unresolved'}${r.raised.authorReplied ? ' · the author answered' : ''}` : '';
+        out.push(`        ↳ already raised: ${r.raised.ref} (${r.raised.kind} by ${s(r.raised.by) || 'unknown'}${state})${r.raised.url ? ` ${s(r.raised.url)}` : ''}`);
+      }
+      if (r.reach) out.push(`        ↳ reach ${r.reach.size}: ${s(r.reach.who)}`);
       // A duplicate's threaded claim renders UNDER its primary — the whole point of trail v8 is
       // that a triager reading this line never has to open the duplicate's raw findings file to
       // see the framing the survivor's body lacks.
@@ -1506,6 +1632,9 @@ export interface GateRunResult {
   gateTrailWritten: boolean;
   synthesis: ReviewSynthesis;
   verdicts: GateVerdictRecord[];
+  // The base facts the drift labels rest on, branch point included — what the settler's control run
+  // is pointed at. null ⇒ no base tip was fetched.
+  base?: GateBaseTrail | null;
 }
 
 export interface RunGateOptions {
@@ -1514,6 +1643,9 @@ export interface RunGateOptions {
   // The conventions file in the worktree, when the run handed the rules over by path: the gate's
   // diagnostics record how far it read it, and its prompt names it for stripped-path citations.
   conventionsPath?: string;
+  // The PR's discussion as the host fetched it (pr-conversation.ts). The gate alone reads it, and it
+  // may only say "already raised" with it. Absent (opted out, not a PR, a failed fetch) ⇒ no clause.
+  conversation?: PrConversation;
   // The author's stated intent (PR title + body) — a premise for the judge, never evidence.
   directive?: string;
   // Tracker/spec text the host resolved — the same kind of testimony.
@@ -1523,7 +1655,8 @@ export interface RunGateOptions {
   base?: GateBaseFacts;
   // The git runner for the drift probes (default: the real one, cwd = the worktree).
   git?: GitRun;
-  // A regate's carry-forward: the prior gate-verdicts.json (its `base` + per-finding movedOnBase).
+  // A regate's carry-forward: the prior gate-verdicts.json (its `base`, per-finding movedOnBase, and the
+  // settler's receipts).
   priorDrift?: { base?: GateBaseTrail | null; verdicts?: GateVerdictRecord[] } | null;
   expectedHeadSha: string;
   // The gate's REALIZED evidence (default 'packet'). The gate is an EVIDENCE-BEARING ACTOR, not a
@@ -1610,8 +1743,24 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
   // ONE reconcile config for the primary AND the shadow — property 3 of the shadow gate: a
   // verdict difference must be judge vs judge, never a reconcile-input drift.
   const changedFiles = new Set(packet.ok && packet.changedFiles ? packet.changedFiles : packetHunks.keys());
+  // The prior discussion, shown and checked against as ONE value: what the prompt renders is exactly
+  // what a `raised` quote is looked up in.
+  const raisedContext: RaisedContext | undefined = opts.conversation
+    ? { conversation: opts.conversation, ...(opts.directive ? { directive: opts.directive } : {}) }
+    : undefined;
+  if (opts.conversation) {
+    // Pinned here, where the gate is about to read it, so the keys in the trail are the keys the gate
+    // cited. A regate fetches again and rewrites both files with its own.
+    try {
+      writeTrailFile(opts.baseDir, opts.runId, PR_CONVERSATION_TRAIL_FILE, JSON.stringify(conversationArtifact(opts.conversation, opts.runId), null, 2));
+      writeTrailFile(opts.baseDir, opts.runId, PR_CONVERSATION_TEXT_FILE, opts.conversation.text);
+    } catch (e) {
+      log(`  · gate: ${PR_CONVERSATION_TRAIL_FILE} FAILED to write (${(e as Error).message}) — the gate still reads the discussion, the trail does not record it`);
+    }
+  }
   const reconcileOpts = {
     ...(productDeps ? { product: productDeps } : {}),
+    ...(raisedContext ? { raised: raisedContext } : {}),
     gateEvidence: opts.gateEvidence,
     // The scope rule (trail v11) reads the same pinned facts the hunk resolver does.
     packetHunks,
@@ -1750,7 +1899,7 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
         `  · base drift: ${drift.base.ref ?? 'base'} @ ${(drift.base.tip ?? '?').slice(0, 12)} · branch point ${(drift.base.branchPoint ?? '?').slice(0, 12)} · behind by ${drift.base.behindBy ?? '?'} commit(s)${movedCount ? ` · ${movedCount} finding(s) cite a file the base already changed` : ''}`
       );
     }
-    const records = clusterPostable(drift.records);
+    const records = shareRaised(clusterPostable(carrySettlements(drift.records, opts.priorDrift)));
     const gateTrailWritten = writeGateVerdictsTrail(opts.baseDir, opts.runId, records, drift.base);
     if (!gateTrailWritten) {
       log('  · gate: gate-verdicts.json FAILED to write — dismissals not honored (trail loss is LOUD)');
@@ -1759,7 +1908,9 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
     // challenger's own artifact still lands, though a comparison is only computed when the
     // primary actually judged (a host-forced all-unverified set is not a judgment).
     await settleShadow(shadowAttempt, records, !('failure' in parsed));
-    return { gateSpawned, gateTrailWritten, synthesis, verdicts: records };
+    const raisedCount = records.filter((r) => r.raised).length;
+    if (raisedCount > 0) log(`  · gate: ${raisedCount} finding(s) already raised on this PR — kept in the trail, held back from bulk posting`);
+    return { base: drift.base, gateSpawned, gateTrailWritten, synthesis, verdicts: records };
   };
 
   // Every FAIL-CLOSED spawn/parse exit shares one shape: log, then finalize the deterministic
@@ -1806,6 +1957,7 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
     ...(opts.gateEvidence === 'worktree' ? { changedFiles } : {}),
     ...(opts.directive ? { directive: opts.directive } : {}),
     ...(opts.intent ? { intent: opts.intent } : {}),
+    ...(hasRaisedInput(raisedContext) ? { raised: raisedContext } : {}),
     ...(opts.gateEvidence === 'worktree' && opts.conventionsPath ? { conventionsFile: opts.conventionsPath } : {}),
     // Per product finding: the host's verdict on its text half, and the quote in context.
     ...(productChecks ? { productChecks } : {}),

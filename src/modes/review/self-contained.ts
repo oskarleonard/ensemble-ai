@@ -53,6 +53,7 @@ import {
 } from './holistic';
 import { worktreeReader, conventionsAwareReader } from './holistic-gate';
 import { INTEGRATION_SEAT_ID, renderIntegrationPrompt } from './integration';
+import type { PrConversation } from './pr-conversation';
 import { capProductFinding, PRODUCT_SEAT_ID, type ProductChange, renderProductPrompt } from './product';
 import { indexProductDocs, PRODUCT_DOCS_TRAIL_FILE } from './product-docs';
 import { type HistoryPacket, historyPacketHasData } from './history-packet';
@@ -430,6 +431,9 @@ export interface ClaudeLayerOptions {
   // producer, the lens, the integration seat AND the gate (2026-10-14: none of them had it; only
   // the packet seats did). Omitted ⇒ no section anywhere.
   directive?: string;
+  // What people and bots already wrote on the PR (cli.ts fetchConversation). Reaches the GATE and
+  // nobody else. Absent (opted out, not a PR, a failed fetch) ⇒ no clause, byte-identical prompt.
+  conversation?: PrConversation;
   // STATED INTENT beyond the PR body (cli.ts --intent): tracker/spec text, host-resolved. Same
   // reach as `directive`. Absent ⇒ no section anywhere.
   intent?: string;
@@ -476,12 +480,12 @@ export interface ClaudeLayerOptions {
   // Injectable claude runner (default: the real headless `claude -p` voice).
   run?: ClaudeRunner;
   // THE EXECUTION SETTLER (settler.ts) — DEFAULT ON (`settle: false` opts out). It fires only when
-  // the gate tagged at least one finding `execution-decidable:` AND this run has a worktree to
-  // execute in; a tagged finding with no worktree is a LOUD skip. Settlements are advisory
+  // the gate left at least one finding to settle (tagged `execution-decidable:`, or resting on a
+  // package's code) AND this run has a worktree to execute in; one with no worktree is a LOUD skip. Settlements are advisory
   // receipts — they never change verdicts, posting, or the exit gate.
   settle?: boolean;
-  // verify-by-run (trail v7): also settle CONFIRMED findings the gate marked `verify: run` —
-  // upgrades well-grounded HIGHs to executed receipts. Cost knob, default off.
+  // verify-by-run (trail v7): also settle CONFIRMED findings the gate marked `verify: run` — runtime
+  // defects it confirmed by reading only, turned into executed receipts. Cost knob, default off.
   verifyConfirmed?: boolean;
   // The settler seat's model/effort. Omitted ⇒ inherits `claudeConfig` (the producer seat).
   settlerConfig?: VoiceConfig;
@@ -1178,6 +1182,9 @@ export async function runClaudeReviewLayer(
     // The gate's run facts name how far it read the conventions file (gate-diagnostics.json), and
     // its prompt names the file so a citation into a stripped path is looked up there.
     ...(opts.conventionsPath ? { conventionsPath: opts.conventionsPath } : {}),
+    // What the PR's threads, reviews and comments already say. The GATE alone reads it: a producer that
+    // did would stop being an independent read (pr-conversation.ts).
+    ...(opts.conversation ? { conversation: opts.conversation } : {}),
     // The author's stated intent: a premise the gate checks a finding against, never evidence.
     ...(opts.directive ? { directive: opts.directive } : {}),
     ...(opts.intent ? { intent: opts.intent } : {}),
@@ -1214,8 +1221,8 @@ export async function runClaudeReviewLayer(
     ...(opts.worktree ? { worktree: opts.worktree } : {}),
   });
 
-  // THE EXECUTION SETTLER (settler.ts): pick up every finding the gate tagged
-  // `execution-decidable:` and settle it by RUNNING the experiment in the worktree. DEFAULT ON;
+  // THE EXECUTION SETTLER (settler.ts): pick up every finding the gate tagged `execution-decidable:`
+  // or `premise: dependency-code` and settle it by RUNNING the experiment in the worktree. DEFAULT ON;
   // fires only when there are targets. A tagged finding with no worktree is a LOUD skip — the
   // whole point of the tag is that reading cannot settle it, so silently leaving it "unverified"
   // would repeat the miss this stage exists to close. Settlements attach onto the verdict records
@@ -1230,7 +1237,7 @@ export async function runClaudeReviewLayer(
       : selectSettleTargets(gate.verdicts, { verifyConfirmed: opts.verifyConfirmed === true });
   if (settleTargets.length > 0) {
     if (!opts.worktree) {
-      settlerSkipped = `${settleTargets.length} execution-decidable finding(s), but this run has no worktree to execute in — run with worktree evidence (--repo) to settle them`;
+      settlerSkipped = `${settleTargets.length} finding(s) only an experiment can settle, but this run has no worktree to execute in — run with worktree evidence (--repo) to settle them`;
       log(`  · settler: SKIPPED — ${settlerSkipped}`);
     } else {
       // The verdict records carry the claim's disposition, not its prose — resolve each
@@ -1242,6 +1249,9 @@ export async function runClaudeReviewLayer(
       }
       const settled = await runSettler({
         baseDir: opts.baseDir,
+        // The control run's target: the BRANCH POINT, never the base tip. A stale branch lacks fixes the
+        // base already has, and the tip would call each of them this change's defect.
+        baseSha: gate.base?.branchPoint ?? null,
         bodyById,
         config: opts.settlerConfig ?? opts.claudeConfig,
         headSha: opts.expectedHeadSha,

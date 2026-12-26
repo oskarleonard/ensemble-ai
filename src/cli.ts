@@ -49,6 +49,7 @@ import {
 } from './modes/review/probe';
 import { runProbeGate } from './modes/review/probe-gate';
 import { type CiEvidenceResult, fetchCiEvidence } from './modes/review/ci-evidence';
+import { describeConversation, fetchPrConversation, type PrConversation } from './modes/review/pr-conversation';
 import {
   type BrainstormResult,
   isVoiceId,
@@ -281,19 +282,27 @@ Options:
                         bounded three-class search — max bought little over high). Read
                         only when --holistic is on
   --no-settle           skip the EXECUTION SETTLER. Default ON: when the gate tags a finding
-                        "execution-decidable:" and the run has worktree evidence, one UNFENCED
+                        "execution-decidable:", or one that depends on a third-party package's own
+                        code the gate did not open, and the run has worktree evidence, one UNFENCED
                         Anthropic seat runs the deciding experiment in the worktree (scratch
-                        DBs/containers, the repo's own tooling) and attaches command+output
-                        receipts. Advisory: verdicts, posting, and the HIGH gate are unchanged.
+                        DBs/containers, the repo's own tooling; a package is downloaded and read,
+                        never installed) and attaches command+output receipts, with a control run at
+                        the PR's branch point. At most five per run, these two kinds first.
+                        Advisory: verdicts, posting, and the HIGH gate are unchanged.
                         The seat RUNS the PR's code — trusted-PR workflows only.
-  --verify-confirmed    ALSO settle confirmed findings the gate marked "verify": "run" — upgrades
-                        well-grounded HIGHs to executed receipts. Costs one experiment per ask
-                        (default OFF; skip it when a probe run covers the same PR).
+  --verify-confirmed    ALSO settle confirmed findings the gate marked "verify": "run" — runtime
+                        bugs it confirmed by reading only and a short local test could decide.
+                        Costs one experiment per ask (default OFF; skip it when a probe run covers
+                        the same PR).
   --conventions <paths> extra convention files to gather (comma-separated, in-repo)
   --no-conventions      do NOT gather the repo's conventions into the packet
   --no-ci-evidence      do NOT fetch the PR head's check runs + annotations + statuses into the
                         packet (PR path only; default ON — a green job's warning that wraps an
                         error is exactly the evidence a seat never gathers on its own)
+  --no-pr-conversation  do NOT fetch the PR's review threads, review bodies and comments (PR path
+                        only; default ON). The GATE alone reads them, to mark a finding the PR
+                        already carries as "raised"; no reviewer sees them, and no verdict,
+                        severity or exit code can move on them
   --no-fail-on-high     do NOT exit non-zero when a HIGH finding is present
   --optional-reviewers <ids>  cross-vendor core seats (codex/grok) whose FAILURE must not fail the
                         run: a listed seat that crashes, times out or returns nothing is reported
@@ -428,6 +437,8 @@ Options:
                         packet (PR path only; default ON). \`security\` runs the SAME gather as
                         \`review\` — a failing job's own output is often the first evidence of the
                         very class this profile hunts (a leaked token echoed into a build log)
+  --no-pr-conversation  do NOT fetch the PR's review threads, review bodies and comments for the
+                        gate (PR path only; default ON)
   (all others)          identical to \`ensemble-ai review\` (run \`review --help\`)
 
 Exit codes are identical to \`ensemble-ai review\`.`;
@@ -1232,6 +1243,38 @@ function repoSlugFromCwd(gh: GhRunner): string {
   return res.ok ? res.text.trim() : '';
 }
 
+// What is already written on the PR (modes/review/pr-conversation.ts) — for the GATE alone, so a point
+// a thread already makes is not posted a second time. Best-effort: a gh failure is ONE loud line, and
+// the gate runs without the clause. Undefined ⇒ nothing to show it.
+function fetchConversation(target: PostTarget, cwd: string): PrConversation | undefined {
+  const gh = ghRunner(cwd);
+  const res = fetchPrConversation({ gh, pr: target.pr, repoSlug: target.repoSlug ?? repoSlugFromCwd(gh) });
+  if (!res.ok) {
+    console.error(
+      `· ⚠ PR discussion: unavailable (${clean(res.error)}) — gating WITHOUT it, so no finding can be marked as already raised`
+    );
+    return undefined;
+  }
+  console.error(`· PR discussion: ${describeConversation(res.conversation)} — for the gate only`);
+  return res.conversation;
+}
+
+// The two PR inputs a re-judged run needs again, because the trail does not pin what the gate may only
+// read live: the author's own title + body, and the discussion. `regate` and both `reseat` paths take
+// them here, so a union is never judged on fewer inputs than the review's gate had. Each is best-effort
+// and LOUD, exactly the review's posture.
+function fetchRegateInputs(
+  ref: { owner: string; pr: number; repo: string },
+  opts: { conversation: boolean }
+): { conversation?: PrConversation; directive?: string } {
+  const target: PostTarget = { pr: ref.pr, repoSlug: `${ref.owner}/${ref.repo}` };
+  const fetched = fetchPrDirective(target, process.cwd());
+  if ('error' in fetched)
+    console.error(`· directive: PR #${ref.pr} description unavailable (${fetched.error}) — regating WITHOUT the author's stated intent`);
+  const conversation = opts.conversation ? fetchConversation(target, process.cwd()) : undefined;
+  return { ...(conversation ? { conversation } : {}), ...('directive' in fetched ? { directive: fetched.directive } : {}) };
+}
+
 // GitHub's own vocabulary for an owner login / repo name. `owner` and `repo` are interpolated into
 // a `gh api repos/<owner>/<repo>/…` path, so a segment like `..` would traverse to a different
 // endpoint. Validated here rather than trusted from a pasted URL.
@@ -1410,6 +1453,7 @@ async function reviewCommand(
         'no-conventions': { type: 'boolean' },
         'no-fail-on-high': { type: 'boolean' },
         'no-integration': { type: 'boolean' },
+        'no-pr-conversation': { type: 'boolean' },
         'no-product': { type: 'boolean' },
         'product-docs': { type: 'string' },
         'product-effort': { type: 'string' },
@@ -2129,6 +2173,11 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
     // the range the worktree seats + the lens are told the change spans — never a receipt field.
     const layerBaseSha = source.prBaseSha ?? result.acquired.baseSha;
 
+    // Fetched here and not with the CI evidence at the start: only the gate reads it, and a review runs
+    // for many minutes in which other people comment. Never handed to a producer or a core seat.
+    const conversation =
+      source.postTarget && !values['no-pr-conversation'] ? fetchConversation(source.postTarget, cwd) : undefined;
+
     // The layer's own writes/spawn are best-effort internally, but a residual throw (an
     // unexpected FS/spawn error) must DEGRADE the Opus layer, not crash the whole review
     // after the codex/grok core already completed. Catch it here as a backstop; the
@@ -2154,6 +2203,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
         // (self-contained runGate call): the gate's run facts and its stripped-path clause, and
         // the premise it may test a finding against.
         ...(result.conventionsPath ? { conventionsPath: result.conventionsPath } : {}),
+        ...(conversation ? { conversation } : {}),
         ...(directive ? { directive } : {}),
         ...(intent ? { intent } : {}),
         coreReviews: result.reviews,
@@ -2235,8 +2285,12 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
         settle: !values['no-settle'],
         // verify-by-run: also settle CONFIRMED findings the gate marked `verify: run` (cost knob).
         ...(values['verify-confirmed'] ? { verifyConfirmed: true } : {}),
-        // The Claude producer + the gate read the SAME worktree the core seats did (spec §3, §5).
-        ...(worktree ? { worktree: worktree.dir } : {}),
+        // The Claude producer + the gate read the SAME worktree the core seats did (spec §3, §5). `base`
+        // rides with it: the gate labels base drift from it, and the branch point it computes is what the
+        // settler runs its control against.
+        ...(worktree
+          ? { base: { ref: worktree.baseRef, sha: worktree.baseSha, tip: worktree.baseTip }, worktree: worktree.dir }
+          : {}),
       });
       try {
         writeTrailFile(out, runId, 'claude-synthesis.json', JSON.stringify(claudeLayer, null, 2));
@@ -4040,10 +4094,12 @@ heals retroactively.
 Usage:
   ensemble-ai regate [<pr-url>] --out <dir> --run-id <id> [--repo <path>]
                      [--gate-model <m>] [--gate-effort <e>] [--premise] [--only-seat <id>]
+                     [--no-pr-conversation]
 
   <pr-url>          the SAME GitHub PR URL the original review took — the gate re-reads the
                     PR's title + description from it (the stated intent the review's gate judged
-                    with; unavailable ⇒ a loud note, no clause). Required with --repo (the worktree
+                    with) and the PR's discussion (what is already raised); either one unavailable
+                    ⇒ a loud note, no clause. Required with --repo (the worktree
                     re-materialization fetches pull/<N>/head)
   --out <dir>       the trail base the original run wrote (its <run-id>/ dir lives here)
   --run-id <id>     the original run's id
@@ -4058,6 +4114,7 @@ Usage:
                     persisted review alone and its records replace that seat's in the trail —
                     every other seat's verdict (posted ones included), the base block and the
                     synthesis prose stay. A seat the trail does not hold is refused (exit 3)
+  --no-pr-conversation  do NOT fetch the PR's discussion again (see \`review --help\`)
 
 Exit: 0 = gate completed (verdicts updated) · 1 = gate failed again (still fail-closed) ·
 3 = usage / missing trail.
@@ -4092,6 +4149,7 @@ async function regateCommand(args: string[]): Promise<number> {
         'gate-effort': { type: 'string' },
         'gate-model': { type: 'string' },
         help: { short: 'h', type: 'boolean' },
+        'no-pr-conversation': { type: 'boolean' },
         'only-seat': { type: 'string' },
         out: { type: 'string' },
         premise: { type: 'boolean' },
@@ -4179,21 +4237,14 @@ async function regateCommand(args: string[]): Promise<number> {
     }
   }
 
-  // The stated intent the review's gate judged with — the PR's own title + body, re-fetched (the
-  // trail does not pin it). Best-effort and LOUD, exactly the review's posture: without it the
-  // gate judges the findings without the author's intent, the pre-parity regate.
-  let directive: string | undefined;
-  if (ref) {
-    const fetched = fetchPrDirective({ pr: ref.pr, repoSlug: `${ref.owner}/${ref.repo}` }, process.cwd());
-    if ('directive' in fetched) directive = fetched.directive;
-    else console.error(`· directive: PR #${ref.pr} description unavailable (${fetched.error}) — regating WITHOUT the author's stated intent`);
-  }
+  // What the review's gate judged with and the trail does not pin (fetchRegateInputs).
+  const prInputs = ref ? fetchRegateInputs(ref, { conversation: !values['no-pr-conversation'] }) : {};
 
   try {
     const res = await runRegate({
       baseDir: out,
       conventionPaths: readConventionPathsFromTrail(out, runId),
-      ...(directive ? { directive } : {}),
+      ...prInputs,
       ...(onlySeat ? { onlySeat } : {}),
       gateConfig: gateSeat.config,
       log: (m) => console.error(`· ${m}`),
@@ -4233,12 +4284,13 @@ Usage:
   ensemble-ai reseat [<pr-url>] --out <dir> --run-id <id> --seat <codex|grok|claude>
                      [--repo <path>] [--gate-model <m>] [--gate-effort <e>]
                      [--reviewers-file <p>] [--sandbox <profile>] [--premise]
+                     [--no-pr-conversation]
 
   <pr-url>          the SAME GitHub PR URL the original review took. Required with --repo (the
                     worktree re-materialization fetches pull/<N>/head); on its own it still earns
                     the regate the PR's title + body — the author's stated intent the review's gate
-                    judged with (directive parity, as \`regate\` has it). Without it the union is
-                    regated WITHOUT the stated intent, said loudly
+                    judged with (directive parity, as \`regate\` has it) — and the PR's discussion.
+                    Without it the union is regated WITHOUT either, said loudly
   --out <dir>       the trail base the original run wrote (its <run-id>/ dir lives here)
   --run-id <id>     the original run's id
   --seat <id>       the FAILED seat to heal. A seat that completed is refused — re-running a
@@ -4267,15 +4319,20 @@ Usage:
                     DISqualifies the seat and it re-runs on the packet
   --premise         forward the opt-in advisory premise \`simplify\` line to the regate over the
                     union — pass it to heal a run launched with --premise (off ⇒ no premise line)
+  --no-pr-conversation  do NOT fetch the PR's discussion for that regate (see \`review --help\`)
 
 Not re-run (same as regate): the execution settler, the shadow gate, and the receipt — a healed run
-keeps the receipt its original roster earned.
+keeps the receipt its original roster earned, and each settlement whose claim is still the same
+(finding id, reviewer, file, line, title).
 Exit: 0 = seat reviewed + gate completed · 1 = seat failed again, the gate failed, or the retry
 threw AFTER the seat was spawned · 3 = a pre-spawn refusal: usage, a missing or malformed trail or
 seat artifact, an incomplete pinned packet, a healthy seat, a worktree at a different head, a
 persisted prompt pinned at a different head than the run's gate packet, another reseat already
 running on this run — nothing was billed.
 `;
+
+const NO_PR_URL_NOTE =
+  "· directive: no PR URL given — regating WITHOUT the author's stated intent (pass the PR URL as the positional)";
 
 // reseat: heal a run whose ONE seat died, without re-running the others. The trail is the
 // contract (persistReview wrote the seat's exact prompt + packet), so this is: read the seat's
@@ -4291,6 +4348,7 @@ async function reseatCommand(args: string[]): Promise<number> {
         'gate-effort': { type: 'string' },
         'gate-model': { type: 'string' },
         help: { short: 'h', type: 'boolean' },
+        'no-pr-conversation': { type: 'boolean' },
         out: { type: 'string' },
         premise: { type: 'boolean' },
         repo: { type: 'string' },
@@ -4416,22 +4474,14 @@ async function reseatCommand(args: string[]): Promise<number> {
   }
 
   try {
-    // The stated intent the review's gate judged with — the PR's own title + body, re-fetched (the
-    // trail does not pin it). Best-effort and LOUD, exactly as `regate` does it: without it the
-    // regate over the union judges the findings without the author's intent.
-    let directive: string | undefined;
-    if (ref) {
-      const fetched = fetchPrDirective({ pr: ref.pr, repoSlug: `${ref.owner}/${ref.repo}` }, process.cwd());
-      if ('directive' in fetched) directive = fetched.directive;
-      else console.error(`· directive: PR #${ref.pr} description unavailable (${fetched.error}) — regating WITHOUT the author's stated intent`);
-    } else {
-      console.error('· directive: no PR URL given — regating WITHOUT the author\'s stated intent (pass the PR URL as the positional)');
-    }
+    // What the review's gate judged with and the trail does not pin, exactly as `regate` gets it.
+    const prInputs = ref ? fetchRegateInputs(ref, { conversation: !values['no-pr-conversation'] }) : {};
+    if (!ref) console.error(NO_PR_URL_NOTE);
     const res = await runReseat({
       adapter: REVIEW_ADAPTERS[seat],
       baseDir: out,
       // conventionPaths: left to the module, which defaults to THIS run's own trail.
-      ...(directive ? { directive } : {}),
+      ...prInputs,
       gateConfig: gateSeat.config,
       log: (m) => console.error(`· ${m}`),
       ...(values.premise ? { premise: true } : {}),
@@ -4554,9 +4604,9 @@ async function reparseSeatCommand(
   // Worktree evidence — for the REGATE on a re-read (opt-in, best-effort as `regate` does it); for
   // the SEAT ITSELF on a re-run of a worktree prompt (required there, refused above without --repo).
   let session: WorktreeSession | null = null;
+  const url = positionals[0]?.trim() ?? '';
+  const ref = url ? parsePrUrl(url) : null;
   if (repoFlag) {
-    const url = positionals[0]?.trim() ?? '';
-    const ref = url ? parsePrUrl(url) : null;
     if (!ref) {
       console.error('ensemble-ai reseat: --repo needs the original PR URL as the positional (the head is re-fetched as pull/<N>/head)');
       return 3;
@@ -4603,7 +4653,11 @@ async function reparseSeatCommand(
   }
 
   try {
+    // The same two PR inputs the other seats' reseat hands its regate.
+    const prInputs = ref ? fetchRegateInputs(ref, { conversation: !values['no-pr-conversation'] }) : {};
+    if (!ref) console.error(NO_PR_URL_NOTE);
     const res = await runReparseSeat({
+      ...prInputs,
       baseDir: out,
       gateConfig: gateSeat.config,
       ...(historyPacket ? { historyPacket } : {}),

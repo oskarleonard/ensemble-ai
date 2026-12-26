@@ -54,6 +54,8 @@ export * from './modes/review/receipt';
 // consumer (the dashboard) fills the packet's CI evidence section from the SAME gatherer the CLI
 // runs — one gatherer, one set of caps, no drift in what a seat is told the machine said.
 export * from './modes/review/ci-evidence';
+export * from './modes/review/pr-conversation';
+export * from './modes/review/reach';
 // ── Worktree evidence mode: identity · lifecycle · manifest · the Claude producer ─
 // Exported so a consumer (the dashboard) drives the SAME lifecycle the CLI does —
 // one engine, no drift. Evidence identity is what makes a receipt mean what it says.
