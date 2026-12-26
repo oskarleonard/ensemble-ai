@@ -6476,7 +6476,7 @@ var QUERY = `query($owner: String!, $name: String!, $number: Int!) {
           isResolved isOutdated path line originalLine
           comments(first: ${THREAD_PAGE}) {
             totalCount
-            nodes { databaseId state url author { login } body }
+            nodes { fullDatabaseId state url author { login } body }
           }
         }
       }
@@ -6505,21 +6505,26 @@ function linkableUrl(v) {
   return LINKABLE.test(s) ? s : null;
 }
 function commentIdOf(comment) {
-  const id = comment.databaseId;
-  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0) return id;
+  const served = comment.fullDatabaseId;
   const fromUrl = /#discussion_r(\d+)$/.exec(asString(comment.url));
-  const n = fromUrl ? Number(fromUrl[1]) : NaN;
-  return Number.isSafeInteger(n) && n > 0 ? n : void 0;
+  for (const digits of [typeof served === "number" ? String(served) : asString(served), fromUrl?.[1] ?? ""]) {
+    const n = /^\d+$/.test(digits) ? Number(digits) : NaN;
+    if (Number.isSafeInteger(n) && n > 0) return n;
+  }
+  return void 0;
 }
 var HTML_COMMENT = /<!--(?:-?>|[\s\S]*?(?:-->|$))/g;
 function stripHtmlComments(s) {
   return s.replace(HTML_COMMENT, "");
 }
+var IMAGE_TAG = /(?<!`)<\/?(?:picture|source|img)(?=[\s/>])[^<>]*>/g;
 var CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g;
 function shownBody(v, max) {
-  const full = stripHtmlComments(asString(v)).replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n").replace(CONTROL, " ").replace(/\n{3,}/g, "\n\n").trim();
+  const full = stripHtmlComments(asString(v)).replace(IMAGE_TAG, "").replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n").replace(CONTROL, " ").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   const hit = scanTextForSecrets(full, CI_OUTPUT_PATTERNS);
-  return cut(defangFence(hit ? `[redacted: ${hit.label}]` : full), max);
+  if (hit) return { text: cut(`[redacted: ${hit.label}]`, max), words: "" };
+  const shown = defangFence(full);
+  return { text: cut(shown, max), words: shown.slice(0, max) };
 }
 function cut(s, max) {
   return s.length > max ? `${s.slice(0, max).trimEnd()}
@@ -6530,13 +6535,26 @@ function threadItem(t, prAuthor, limits) {
   const comments = nodes(t.comments).filter((c) => c.state !== "PENDING");
   const first = comments[0];
   if (!first) return null;
-  const parts = comments.map((c) => ({ by: login(c), text: shownBody(c.body, limits.maxCommentChars) })).filter((c) => c.text);
-  if (parts.length === 0) return null;
+  const blocks = [];
+  const authored = [];
+  let at = 0;
+  for (const c of comments) {
+    const by = login(c);
+    const { text, words } = shownBody(c.body, limits.maxCommentChars);
+    if (!text) continue;
+    const label2 = by ? `${by}: ` : "";
+    const read = words.slice(0, Math.max(0, limits.maxItemChars - at - label2.length));
+    if (read) authored.push({ by, text: read });
+    blocks.push(label2 + text);
+    at += label2.length + text.length + 2;
+  }
+  if (blocks.length === 0) return null;
   const unread = asCount(asRecord3(t.comments).totalCount) - nodes(t.comments).length;
-  if (unread > 0) parts.push({ by: "", text: `[${unread} more comment(s) in this thread were not read]` });
+  if (unread > 0) blocks.push(`[${unread} more comment(s) in this thread were not read]`);
   const commentId = commentIdOf(first);
   const line = typeof t.line === "number" ? t.line : typeof t.originalLine === "number" ? t.originalLine : null;
   return {
+    authored,
     authorReplied: prAuthor !== "" && comments.slice(1).some((c) => login(c) === prAuthor),
     by: login(first),
     ...commentId !== void 0 ? { commentId } : {},
@@ -6545,19 +6563,21 @@ function threadItem(t, prAuthor, limits) {
     outdated: t.isOutdated === true,
     path: oneLine2(asString(t.path), 300),
     resolved: t.isResolved === true,
-    text: cut(parts.map((c) => c.by ? `${c.by}: ${c.text}` : c.text).join("\n\n"), limits.maxItemChars),
+    text: cut(blocks.join("\n\n"), limits.maxItemChars),
     url: linkableUrl(first.url)
   };
 }
 function reviewItem(r, limits) {
   if (r.state === "PENDING") return null;
-  const text = shownBody(r.body, limits.maxItemChars);
+  const by = login(r);
+  const { text, words } = shownBody(r.body, limits.maxItemChars);
   if (!text) return null;
-  return { by: login(r), kind: "review", state: oneLine2(asString(r.state), 40), text, url: linkableUrl(r.url) };
+  return { authored: [{ by, text: words }], by, kind: "review", state: oneLine2(asString(r.state), 40), text, url: linkableUrl(r.url) };
 }
 function commentItem(c, limits) {
-  const text = shownBody(c.body, limits.maxItemChars);
-  return text ? { by: login(c), kind: "comment", text, url: linkableUrl(c.url) } : null;
+  const by = login(c);
+  const { text, words } = shownBody(c.body, limits.maxItemChars);
+  return text ? { authored: [{ by, text: words }], by, kind: "comment", text, url: linkableUrl(c.url) } : null;
 }
 function headLine(i) {
   const by = `by ${i.by || "(unknown)"}`;
@@ -6586,7 +6606,7 @@ function fetchPrConversation(input) {
     "-F",
     `number=${input.pr}`
   ]);
-  if (!res.ok) return { error: shownBody(res.error, 200).replace(/\s+/g, " ") || "gh failed", ok: false };
+  if (!res.ok) return { error: shownBody(res.error, 200).text.replace(/\s+/g, " ") || "gh failed", ok: false };
   let payload;
   try {
     payload = asRecord3(JSON.parse(res.text));
@@ -6650,7 +6670,7 @@ function conversationArtifact(c, runId) {
     pr: c.pr,
     url: c.url,
     author: c.author,
-    items: c.items,
+    items: c.items.map(({ authored: _authored, ...item }) => item),
     omitted: c.omitted
   };
 }
@@ -6665,6 +6685,13 @@ function hasRaisedInput(c) {
   return c !== void 0 && (c.conversation.items.length > 0 || Boolean(c.directive?.trim()));
 }
 var normalize = (s) => defangFence(s).replace(/\s+/g, " ").trim();
+function quotedIn(said, quote) {
+  const words = normalize(said.text);
+  if (words.includes(quote)) return quote;
+  const label2 = `${said.by}: `;
+  const rest = said.by && quote.startsWith(label2) ? quote.slice(label2.length) : "";
+  return rest.length >= RAISED_QUOTE_MIN && words.startsWith(rest) ? rest : null;
+}
 function verifyRaised(claim, ctx) {
   if (!hasRaisedInput(ctx)) return { ok: false, why: "the gate was shown no prior discussion" };
   const c = asRecord3(claim);
@@ -6672,22 +6699,23 @@ function verifyRaised(claim, ctx) {
   const quote = normalize(asString(c.quote));
   const named = scrubControl(asString(c.ref)).slice(0, 20);
   if (quote.length < RAISED_QUOTE_MIN) return { ok: false, why: `its quote is under ${RAISED_QUOTE_MIN} characters` };
-  const kept = quote.length > RAISED_QUOTE_CAP ? `${quote.slice(0, RAISED_QUOTE_CAP - 1)}\u2026` : quote;
+  const kept = (q) => q.length > RAISED_QUOTE_CAP ? `${q.slice(0, RAISED_QUOTE_CAP - 1)}\u2026` : q;
   if (ref === DESCRIPTION_KEY) {
     const shown = ctx.directive ? directiveShown(ctx.directive) : "";
     if (!shown) return { ok: false, why: "it cites the PR description, which the gate was not shown" };
-    if (!normalize(shown).includes(quote)) return { ok: false, why: "its quote is not in the PR description as shown" };
-    return { ok: true, raised: { by: ctx.conversation.author, kind: "description", quote: kept, ref, url: ctx.conversation.url } };
+    if (!normalize(stripHtmlComments(shown)).includes(quote)) return { ok: false, why: "its quote is not in the PR description as shown" };
+    return { ok: true, raised: { by: ctx.conversation.author, kind: "description", quote: kept(quote), ref, url: ctx.conversation.url } };
   }
   const item = ctx.conversation.items.find((i) => i.key === ref);
   if (!item) return { ok: false, why: `"${named}" is not an item of the discussion shown` };
-  if (!normalize(item.text).includes(quote)) return { ok: false, why: `its quote is not in ${ref} as shown` };
+  const words = item.authored.map((a) => quotedIn(a, quote)).find((q) => q !== null);
+  if (!words) return { ok: false, why: `its quote is not in ${ref} as shown` };
   return {
     ok: true,
     raised: {
       by: item.by,
       kind: item.kind,
-      quote: kept,
+      quote: kept(words),
       ref,
       url: item.url,
       ...item.kind === "thread" ? {
