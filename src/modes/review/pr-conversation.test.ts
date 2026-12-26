@@ -201,9 +201,31 @@ describe('fetchPrConversation — untrusted text', () => {
     expect(c.items[0].text).toBe('###\n\n Unbounded retry\n\nThe loop has no exit.');
   });
 
-  it('keeps a tag that is what the comment is about: in code, or a component of that name', () => {
-    const body = 'This `<img src={url}>` has no alt text, and <Picture src={url} /> or <sources> is not the tag.';
-    expect(ok(payload({ comments: [prComment(body)] })).items[0].text).toBe(body);
+  describe('image tags inside code are what the comment is about', () => {
+    const shown = (body: string): string => ok(payload({ comments: [prComment(body)] })).items[0].text;
+    const badge = '<picture><source srcset="https://img.example/a.svg"><img src="https://img.example/b.svg"></picture>';
+
+    it.each([
+      ['a suggestion block of one tag', 'Add the size:\n\n```suggestion\n<img src={logo} width={40} />\n```'],
+      ['a handler with an arrow inside a fence', '```tsx\n<img onLoad={() => setLoaded(true)} src={x} />\n```'],
+      ['a type argument in inline code', 'This returns `Array<source>` and not one.'],
+      ['a shell redirect in inline code', 'Run `sort <source >dest` first.'],
+      ['a tilde fence', '~~~html\n<img src="a.png">\n```\n<source src="b.mp4">\n~~~'],
+      ['a longer fence that holds a shorter one', '````md\n```\n<img src="a.png">\n```\n<img src="b.png">\n````'],
+      ['a fence in a quote or a list', '> ```html\n> <img src="a.png">\n> ```\n\n- ```html\n  <img src="b.png">\n  ```'],
+      ['a fence nobody closed', 'Try:\n```html\n<img src="a.png">'],
+      ['a span of two backticks, over a line break', 'Use ``a ` b\n<img src="a.png">`` here.'],
+      ['a component of that name, or a longer one, outside code', 'Here <Picture src={url} /> and <sources> are not the tag.'],
+    ])('keeps %s', (_name, body) => {
+      expect(shown(body)).toBe(body);
+    });
+
+    it('a badge outside code still goes: before, between and after code', () => {
+      const code = '```suggestion\n<img src={logo} />\n```';
+      expect(shown(`${badge} High: \`<img>\` ${badge}has no \`alt\`.\r\n\r\n${code.replace(/\n/g, '\r\n')}\r\n${badge}Thanks`)).toBe(`High: \`<img>\` has no \`alt\`.\n\n${code}\nThanks`);
+      // One stray backtick opens nothing: not on its own, and not across a paragraph.
+      expect(shown(`A stray \` here ${badge}and on.\n\nThen \` again ${badge}too.`)).toBe('A stray ` here and on.\n\nThen ` again too.');
+    });
   });
 
   it('splits fence delimiters and indents every line, so a body can close no fence and forge no item', () => {

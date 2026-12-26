@@ -184,9 +184,43 @@ export function stripHtmlComments(s: string): string {
 
 // Review bots wrap every badge in `<picture><source …><img …></picture>`, a few hundred characters
 // each, and a handful of them pushes real words out of the budget. Only the tags go; the text around
-// them stays. Lower case only, and never right after a backtick: `<Img …>` and `` `<img …>` `` are what
-// a reviewer writes ABOUT, not decoration.
-const IMAGE_TAG = /(?<!`)<\/?(?:picture|source|img)(?=[\s/>])[^<>]*>/g;
+// them stays. Inside CODE nothing goes: there a tag is what the comment is about (a suggestion whose
+// one line is an `<img … />`, a type called `Array<source>`). Lower case only, for the same reason:
+// `<Img …>` is a component.
+//
+// Fences are found line by line, then code spans and tags left to right in what is between them, as
+// markdown reads them. A span opens and closes with backtick runs of one length and never crosses a
+// blank line; an unmatched backtick is only a character.
+const FENCE = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})/;
+const SPAN_OR_IMAGE_TAG =
+  /(?<![\\`])(`+)(?!`)(?:[^\n]|\n(?![ \t]*\n))*?(?<!`)\1(?!`)|<\/?(?:picture|source|img)(?=[\s/>])[^<>]*>/g;
+
+function stripImageTags(s: string): string {
+  const out: string[] = [];
+  let prose: string[] = [];
+  const flush = (): void => {
+    if (prose.length > 0) out.push(prose.join('\n').replace(SPAN_OR_IMAGE_TAG, (m, span?: string) => (span ? m : '')));
+    prose = [];
+  };
+  let open: string | null = null;
+  for (const line of s.split('\n')) {
+    if (open === null) {
+      open = FENCE.exec(line)?.[1] ?? null;
+      if (open === null) {
+        prose.push(line);
+        continue;
+      }
+      flush();
+    } else {
+      // Closed by a line of the same character, at least as long. Never closed: code to the end.
+      const mark = line.replace(/^[\s>]*/, '').trimEnd();
+      if (mark.length >= open.length && mark === open[0].repeat(mark.length)) open = null;
+    }
+    out.push(line);
+  }
+  flush();
+  return out.join('\n');
+}
 
 // Control characters out, line structure kept (a tab and a newline stay).
 // eslint-disable-next-line no-control-regex
@@ -197,9 +231,7 @@ const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g;
 // through a token leaves a prefix no pattern recognises. A hit replaces the whole body, because the
 // rest of a pasted log is not worth the risk of a second one.
 function shownBody(v: unknown, max: number): { text: string; words: string } {
-  const full = stripHtmlComments(asString(v))
-    .replace(IMAGE_TAG, '')
-    .replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n')
+  const full = stripImageTags(stripHtmlComments(asString(v)).replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n'))
     .replace(CONTROL, ' ')
     // Removing a tag leaves its indentation behind, so a line of nothing but spaces counts as blank.
     .split('\n')

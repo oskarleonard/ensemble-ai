@@ -226,12 +226,12 @@ a verdict (`dependency-code`), and none moves a severity or the exit code.
 **The PR discussion is read by the gate alone.** On the PR path the engine fetches every review thread
 (resolved and outdated too), review body and PR comment through `gh`, late in the run. No reviewer is shown
 them, because an independent read is the point of having several. The text is untrusted: HTML comments and
-image tags (a bot's badges) are removed, secrets redacted, and it is fenced and cut to a budget, loudly. It
-can do one thing, mark a finding as already raised, so the most a hostile comment can achieve is to keep a
-finding out of a staged review's inline comments, where the summary still lists it. The items land in the
-trail as `pr-conversation.json`, under the keys the records cite (`T1`, `R1`, `C1`, and `D` for the
-description), with the text the gate saw in `pr-conversation.md`. A failed fetch is one stderr line and no
-clause. `--no-pr-conversation` opts out.
+image tags outside code (a bot's badges) are removed, secrets redacted, and it is fenced and cut to a
+budget, loudly. It can do one thing, mark a finding as already raised, so the most a hostile comment can
+achieve is to keep a finding out of a staged review's inline comments, where the summary still lists it. The
+items land in the trail as `pr-conversation.json`, under the keys the records cite (`T1`, `R1`, `C1`, and
+`D` for the description), with the text the gate saw in `pr-conversation.md`. A failed fetch is one stderr
+line and no clause. `--no-pr-conversation` opts out.
 
 **The settler runs what reading cannot decide**, in the run's worktree, and attaches the command and its
 output. It takes `execution-decidable:` and `dependency-code` findings by default, and with

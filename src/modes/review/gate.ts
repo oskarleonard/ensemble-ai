@@ -188,14 +188,16 @@ export const GATE_ENVELOPE_SCHEMA_VERSION = 1;
 // a RIGHT anchor is a 422 that fails the whole staged review. Additive, same as v3.
 // v5: adds `tldr` — additive, same contract as v3/v4. A v4 reader that ignores unknown keys reads a
 // v5 record unchanged, and a v4 trail read by a v5 consumer simply has no `tldr` (⇒ null). NOTHING
-// in this engine reads a trail's schemaVersion back — writeGateVerdictsTrail is the only toucher,
-// and a regate REWRITES the file from a fresh gate run rather than loading the old one — so every
+// in this engine reads a trail's schemaVersion back — writeGateVerdictsTrail only stamps it, and a
+// regate, which does load the old trail (the drift labels, the settlements, the other seats' records
+// under --only-seat), takes each field by name and lives without it when it is absent — so every
 // bump is a CONSUMER contract: a host reading gate-verdicts.json must accept 4 and 5 alike (and
 // treat an absent `tldr` as null), never equality-check against the current constant.
 // v6: adds `settlement` — the EXECUTION SETTLER's verdict-by-running for a finding the gate tagged
 // `execution-decidable:` (settler.ts). Additive like v5; absent on every record the settler did not
-// touch, and on every run where it did not fire. NOTE: a regate rewrites this trail from a fresh
-// gate run, so settlements are dropped by a regate (the settler runs in the full pipeline only).
+// touch, and on every run where it did not fire. NOTE: the settler runs in the full pipeline only, so
+// a regate earns none; it carries each one onto the fresh record that still makes the same claim and
+// drops the rest (carrySettlements).
 // v7: adds `verifyRequested` — the gate's opt-in ask to upgrade a CONFIRMED finding to an executed
 // receipt (honored by the settler under --verify-confirmed). Additive, same contract as v5/v6.
 // v8: adds `duplicateOf` / `duplicates` — the gate's mechanized cross-reviewer duplicate pointer
