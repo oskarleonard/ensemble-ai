@@ -836,7 +836,7 @@ describe('the execution settler stage — gate-tagged findings settled by runnin
     const producerPrompts: string[] = [];
     const { run } = makeRunner({ onGate: () => okRun(GATE_TAGGED) });
     const settlerPrompts: string[] = [];
-    const conversation = { author: 'alice', items: [{ by: 'bob', key: 'C1', kind: 'comment' as const, text: 'The retry has no upper bound.', url: null }], omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null };
+    const conversation = { author: 'alice', items: [{ authored: [{ by: 'bob', text: 'The retry has no upper bound.' }], by: 'bob', key: 'C1', kind: 'comment' as const, text: 'The retry has no upper bound.', url: null }], omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null };
     const res = await runClaudeReviewLayer({
       ...layerOpts(base, runId, async (p) => {
         (p.startsWith('You are the VERIFIED GATE') ? gatePrompts : producerPrompts).push(p);

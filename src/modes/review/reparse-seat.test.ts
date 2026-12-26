@@ -297,7 +297,7 @@ describe('checkReparse — the re-run branch when the producer prompt is pinned'
 });
 
 describe('runReparseSeat — the PR inputs of the regate', () => {
-  const conversation = { author: 'alice', items: [{ by: 'bob', key: 'C1', kind: 'comment' as const, text: 'The retry has no upper bound.', url: null }], omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null };
+  const conversation = { author: 'alice', items: [{ authored: [{ by: 'bob', text: 'The retry has no upper bound.' }], by: 'bob', key: 'C1', kind: 'comment' as const, text: 'The retry has no upper bound.', url: null }], omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null };
   it.each([
     ['a re-read', {}],
     ['a re-run', { raw: UNREADABLE_RAW }],

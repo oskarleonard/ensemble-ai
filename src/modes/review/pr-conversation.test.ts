@@ -24,7 +24,7 @@ interface RawComment {
 const comment = (c: RawComment, n: number): object => ({
   author: c.author === null ? null : { login: c.author ?? 'bob' },
   body: c.body,
-  databaseId: c.id ?? 100 + n,
+  fullDatabaseId: String(c.id ?? 100 + n), // a BigInt scalar: the API serves it as a string
   state: c.state ?? 'SUBMITTED',
   url: `${PR_URL}#discussion_r${c.id ?? 100 + n}`,
 });
@@ -99,11 +99,12 @@ describe('fetchPrConversation — the structured items the gate cites', () => {
     expect(calls[0]).toEqual(expect.arrayContaining(['owner=octo', 'name=widgets', 'number=7']));
     expect(res.conversation.items).toEqual([
       {
+        authored: [{ by: 'bob', text: 'This loop never ends.' }, { by: 'alice', text: 'Fixed in the next push.' }],
         authorReplied: true, by: 'bob', commentId: 4_000_000_001, key: 'T1', kind: 'thread', line: 12, outdated: true, path: 'src/a.ts',
         resolved: false, text: 'bob: This loop never ends.\n\nalice: Fixed in the next push.', url: `${PR_URL}#discussion_r4000000001`,
       },
-      { by: 'carol', key: 'R1', kind: 'review', state: 'CHANGES_REQUESTED', text: 'The retry has no upper bound.', url: `${PR_URL}#pullrequestreview-5` },
-      { by: 'lint-bot', key: 'C1', kind: 'comment', text: 'Coverage dropped by two points.', url: `${PR_URL}#issuecomment-6` },
+      { authored: [{ by: 'carol', text: 'The retry has no upper bound.' }], by: 'carol', key: 'R1', kind: 'review', state: 'CHANGES_REQUESTED', text: 'The retry has no upper bound.', url: `${PR_URL}#pullrequestreview-5` },
+      { authored: [{ by: 'lint-bot', text: 'Coverage dropped by two points.' }], by: 'lint-bot', key: 'C1', kind: 'comment', text: 'Coverage dropped by two points.', url: `${PR_URL}#issuecomment-6` },
     ]);
     expect(res.conversation).toMatchObject({ author: 'alice', omitted: [], pr: 7, repoSlug: 'octo/widgets', url: PR_URL });
   });
@@ -161,6 +162,27 @@ describe('fetchPrConversation — the structured items the gate cites', () => {
     expect(c.items[0]).toMatchObject({ authorReplied: false, by: '', commentId: 42, line: 9, text: 'who wrote this' });
     expect(c.text).toContain('opened by (unknown)');
   });
+
+  it.each([
+    ['a string, as the API serves a 64-bit number', '4000000001', `${PR_URL}#discussion_r1`, 4_000_000_001],
+    ['a plain number', 77, null, 77],
+    ['nothing served: the url suffix', undefined, `${PR_URL}#discussion_r42`, 42],
+    ['not an id: the url suffix', '12abc', `${PR_URL}#discussion_r42`, 42],
+    ['past a safe integer: absent, never rounded', '9007199254740993', `${PR_URL}#discussion_r9007199254740993`, undefined],
+    ['neither source: absent', null, `${PR_URL}#issuecomment-42`, undefined],
+  ])('the reply target from %s', (_name, fullDatabaseId, url, commentId) => {
+    const one = { author: { login: 'bob' }, body: 'a real comment', fullDatabaseId, state: 'SUBMITTED', url };
+    const c = ok(payload({ threads: [thread([], { comments: { nodes: [one], totalCount: 1 } })] }));
+    expect(c.items[0].commentId).toBe(commentId);
+    expect('commentId' in c.items[0]).toBe(commentId !== undefined);
+  });
+
+  it('asks for no field the API has deprecated: a query that names a removed one fails whole', () => {
+    let query = '';
+    fetchPrConversation({ gh: (args) => ((query = args.join(' ')), { ok: true, text: payload() }), pr: 7, repoSlug: 'octo/widgets' });
+    expect(query).toContain('fullDatabaseId');
+    expect(query).not.toMatch(/\bdatabaseId\b/);
+  });
 });
 
 describe('fetchPrConversation — untrusted text', () => {
@@ -171,6 +193,17 @@ describe('fetchPrConversation — untrusted text', () => {
     const c = ok(payload({ comments: [prComment(`<!-- ${'x'.repeat(50_000)} -->Summary: two findings.`), prComment('<!-- only a blob -->')] }));
     expect(c.items).toHaveLength(1);
     expect(c.items[0].text).toBe('Summary: two findings.');
+  });
+
+  it('strips the image tags a bot wraps its badges in, and keeps the words around them', () => {
+    const badge = '<picture>\n  <source media="(prefers-color-scheme: dark)" srcset="https://img.example/dark.svg">\n  <img alt="High" src="https://img.example/high.svg">\n</picture>';
+    const c = ok(payload({ comments: [prComment(`### ${badge} Unbounded retry\n\n${badge}\n\nThe loop has no exit.`)] }));
+    expect(c.items[0].text).toBe('###\n\n Unbounded retry\n\nThe loop has no exit.');
+  });
+
+  it('keeps a tag that is what the comment is about: in code, or a component of that name', () => {
+    const body = 'This `<img src={url}>` has no alt text, and <Picture src={url} /> or <sources> is not the tag.';
+    expect(ok(payload({ comments: [prComment(body)] })).items[0].text).toBe(body);
   });
 
   it('splits fence delimiters and indents every line, so a body can close no fence and forge no item', () => {
@@ -204,6 +237,15 @@ describe('fetchPrConversation — budgets cut loudly', () => {
   it('cuts one long item', () => {
     const c = ok(payload({ reviews: [review('y'.repeat(300))] }), { limits: { maxItemChars: 120 } });
     expect(c.items[0].text).toBe(`${'y'.repeat(120)}\n[cut: 180 more characters]`);
+  });
+
+  it('spends neither budget on image tags', () => {
+    const badges = '<picture><source srcset="https://img.example/a.svg"><img src="https://img.example/b.svg"></picture>'.repeat(20);
+    const c = ok(payload({ comments: [prComment(`${badges}The retry has no upper bound.`), prComment(`${badges}The cache is never cleared.`)] }), {
+      limits: { maxChars: 200, maxItemChars: 100 },
+    });
+    expect(c.items.map((i) => i.text)).toEqual(['The retry has no upper bound.', 'The cache is never cleared.']);
+    expect(c.omitted).toEqual([]);
   });
 
   it('drops what the total budget cannot hold, gives it no key, and says so', () => {
@@ -281,6 +323,51 @@ describe('verifyRaised — the gate claims, the host proves the quote and suppli
     expect(verifyRaised({ quote: 'a limit stated at the very end', ref: 'D' }, { conversation, directive: long })).toMatchObject({ ok: false });
   });
 
+  it('D: a point that lives only in a hidden HTML comment was never made', () => {
+    const quote = 'the cache is never invalidated';
+    const at = (d: string) => verifyRaised({ quote, ref: 'D' }, { conversation, directive: d });
+    expect(at(`Add the retry\n<!-- ${quote} -->\nDone.`)).toMatchObject({ ok: false, why: expect.stringContaining('not in the PR description as shown') });
+    expect(at(`Add the retry\n<!-- ${quote}`)).toMatchObject({ ok: false }); // never closed
+    // Closed only past the clause's budget: as shown, it is an open one.
+    expect(at(`<!-- ${quote} ${'a'.repeat(4_100)} -->`)).toMatchObject({ ok: false });
+    expect(at(`<!-- a template note -->\nLimit: ${quote}.`)).toMatchObject({ ok: true });
+  });
+
+  it('refuses the words the host itself wrote into an item', () => {
+    const many = { comments: { nodes: [comment({ body: 'first of many' }, 1)], totalCount: 61 } };
+    const c = ok(
+      payload({
+        comments: [prComment(`the job printed ghp_${'a1B2'.repeat(9)} in its log`)],
+        reviews: [review('w'.repeat(300))],
+        threads: [thread([], many)],
+      }),
+      { limits: { maxItemChars: 120 } }
+    );
+    for (const [ref, quote] of [
+      ['T1', '60 more comment(s) in this thread were not read'],
+      ['R1', 'cut: 180 more characters'],
+      ['C1', c.items[2].text],
+    ]) {
+      const item = c.items.find((i) => i.key === ref);
+      expect(item?.text).toContain(quote); // the gate did see it
+      expect(verifyRaised({ quote, ref }, { conversation: c })).toMatchObject({ ok: false, why: expect.stringContaining(`not in ${ref} as shown`) });
+    }
+  });
+
+  it('a quote is the words of one person: not two comments joined, and not what the item cut left out', () => {
+    expect(verifyRaised({ quote: 'when the queue is empty. alice: Known', ref: 'T1' }, ctx)).toMatchObject({ ok: false });
+    const c = ok(payload({ threads: [thread([{ body: 'a'.repeat(89) }, { author: 'alice', body: 'answered in the follow-up change' }])] }), { limits: { maxItemChars: 120 } });
+    expect(c.items[0].text).toContain('alice: answered in the f\n[cut: ');
+    expect(verifyRaised({ quote: 'answered in the f', ref: 'T1' }, { conversation: c })).toMatchObject({ ok: true });
+    expect(verifyRaised({ quote: 'answered in the fo', ref: 'T1' }, { conversation: c })).toMatchObject({ ok: false });
+  });
+
+  it('a quote copied from the start of the line may carry the login label, which is not kept or counted', () => {
+    expect(verifyRaised({ quote: 'bob: This loop never ends', ref: 'T1' }, ctx)).toMatchObject({ ok: true, raised: { quote: 'This loop never ends' } });
+    expect(verifyRaised({ quote: 'alice: Known, see', ref: 'T1' }, ctx)).toMatchObject({ ok: false }); // 10 characters of hers
+    expect(verifyRaised({ quote: 'alice: This loop never ends', ref: 'T1' }, ctx)).toMatchObject({ ok: false }); // not her words
+  });
+
   it.each([
     ['an unknown ref', { quote: 'This loop never ends', ref: 'T7' }, '"T7" is not an item'],
     ['a quote from another item', { quote: 'This loop never ends', ref: 'C1' }, 'not in C1 as shown'],
@@ -320,7 +407,10 @@ describe('the clause and the artifact', () => {
   it('the artifact holds the items under the keys the records cite', () => {
     const conversation = ok(payload({ comments: [prComment('Coverage dropped by two points.')] }));
     expect(conversationArtifact(conversation, 'run-1')).toEqual({
-      author: 'alice', items: conversation.items, omitted: [], pr: 7, repo: 'octo/widgets', runId: 'run-1', schemaVersion: 1, url: PR_URL,
+      author: 'alice',
+      // The verifier's own copy of the words stays out: the file's shape is what a reader depends on.
+      items: [{ by: 'lint-bot', key: 'C1', kind: 'comment', text: 'Coverage dropped by two points.', url: `${PR_URL}#issuecomment-6` }],
+      omitted: [], pr: 7, repo: 'octo/widgets', runId: 'run-1', schemaVersion: 1, url: PR_URL,
     });
   });
 });

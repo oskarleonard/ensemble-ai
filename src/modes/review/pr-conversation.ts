@@ -49,15 +49,26 @@ export const PR_CONVERSATION_LIMITS: PrConversationLimits = {
   maxItemChars: 6_000,
 };
 
-// One item exactly as the gate saw it. Every field but `text` is a host fact read from the API.
+// The words one person wrote in an item, exactly as the gate was shown them.
+export interface AuthoredText {
+  by: string;
+  text: string;
+}
+
+// One item exactly as the gate saw it. Every field but `text` and `authored` is a host fact read from
+// the API.
 export interface PrConversationItem {
+  // What a `raised` quote is checked against: one entry per comment, WITHOUT the words the host put
+  // into `text` (a login label, a cut or redaction note, "N more comment(s) … were not read"). A quote
+  // of the host's own note would prove nothing about what the PR says. Never in the trail artifact.
+  authored: AuthoredText[];
   // Login of the item's first author; '' when GitHub names none (a deleted account).
   by: string;
   // The host key the gate cites: `T<n>` · `R<n>` · `C<n>`, numbered in the order shown.
   key: string;
   kind: PrConversationKind;
-  // What the gate was shown: comments stripped, secrets redacted, cut to the budget, defanged. A
-  // `raised` quote is checked against THIS string, never against the full body.
+  // What the gate was shown: comments and image tags stripped, secrets redacted, cut to the budget,
+  // defanged, with the host's own notes in place.
   text: string;
   // The item's html url (a thread: its first comment). null when the API gave none we would link.
   url: string | null;
@@ -112,7 +123,7 @@ const QUERY = `query($owner: String!, $name: String!, $number: Int!) {
           isResolved isOutdated path line originalLine
           comments(first: ${THREAD_PAGE}) {
             totalCount
-            nodes { databaseId state url author { login } body }
+            nodes { fullDatabaseId state url author { login } body }
           }
         }
       }
@@ -148,14 +159,18 @@ export function linkableUrl(v: unknown): string | null {
   return LINKABLE.test(s) ? s : null;
 }
 
-// The reply target. `databaseId` is the REST id, and the comment's own url ends in the same number,
-// which is the fallback for an API that stops serving the field.
+// The reply target: the REST id. `fullDatabaseId` serves it as a string, because it is a 64-bit number
+// (the older `databaseId` is deprecated, and a query that names a removed field fails whole). The
+// comment's own url ends in the same number, which is the fallback. An id a JS number cannot hold
+// exactly is left out: a rounded one would address somebody else's comment.
 function commentIdOf(comment: Rec): number | undefined {
-  const id = comment.databaseId;
-  if (typeof id === 'number' && Number.isSafeInteger(id) && id > 0) return id;
+  const served = comment.fullDatabaseId;
   const fromUrl = /#discussion_r(\d+)$/.exec(asString(comment.url));
-  const n = fromUrl ? Number(fromUrl[1]) : NaN;
-  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  for (const digits of [typeof served === 'number' ? String(served) : asString(served), fromUrl?.[1] ?? '']) {
+    const n = /^\d+$/.test(digits) ? Number(digits) : NaN;
+    if (Number.isSafeInteger(n) && n > 0) return n;
+  }
+  return undefined;
 }
 
 // `<!-- … -->` is invisible on GitHub, and bots keep large state blobs in it. Stripped before
@@ -167,21 +182,35 @@ export function stripHtmlComments(s: string): string {
   return s.replace(HTML_COMMENT, '');
 }
 
+// Review bots wrap every badge in `<picture><source …><img …></picture>`, a few hundred characters
+// each, and a handful of them pushes real words out of the budget. Only the tags go; the text around
+// them stays. Lower case only, and never right after a backtick: `<Img …>` and `` `<img …>` `` are what
+// a reviewer writes ABOUT, not decoration.
+const IMAGE_TAG = /(?<!`)<\/?(?:picture|source|img)(?=[\s/>])[^<>]*>/g;
+
 // Control characters out, line structure kept (a tab and a newline stay).
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g;
 
-// One untrusted body → the text the gate is shown. The secret scan runs on the FULL text before the
-// cut, for ci-evidence's reason: a slice through a token leaves a prefix no pattern recognises. A hit
-// replaces the whole body, because the rest of a pasted log is not worth the risk of a second one.
-function shownBody(v: unknown, max: number): string {
+// One untrusted body → the text the gate is shown (`text`), and the part of it its author wrote
+// (`words`). The secret scan runs on the FULL text before the cut, for ci-evidence's reason: a slice
+// through a token leaves a prefix no pattern recognises. A hit replaces the whole body, because the
+// rest of a pasted log is not worth the risk of a second one.
+function shownBody(v: unknown, max: number): { text: string; words: string } {
   const full = stripHtmlComments(asString(v))
+    .replace(IMAGE_TAG, '')
     .replace(/\r\n?|[\u0085\u2028\u2029]/g, '\n')
     .replace(CONTROL, ' ')
+    // Removing a tag leaves its indentation behind, so a line of nothing but spaces counts as blank.
+    .split('\n')
+    .map((l) => l.trimEnd())
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   const hit = scanTextForSecrets(full, CI_OUTPUT_PATTERNS);
-  return cut(defangFence(hit ? `[redacted: ${hit.label}]` : full), max);
+  if (hit) return { text: cut(`[redacted: ${hit.label}]`, max), words: '' };
+  const shown = defangFence(full);
+  return { text: cut(shown, max), words: shown.slice(0, max) };
 }
 
 function cut(s: string, max: number): string {
@@ -199,15 +228,28 @@ function threadItem(t: Rec, prAuthor: string, limits: PrConversationLimits): Unk
   const comments = nodes(t.comments).filter((c) => c.state !== 'PENDING');
   const first = comments[0];
   if (!first) return null;
-  const parts = comments
-    .map((c) => ({ by: login(c), text: shownBody(c.body, limits.maxCommentChars) }))
-    .filter((c) => c.text);
-  if (parts.length === 0) return null;
+  const blocks: string[] = [];
+  const authored: AuthoredText[] = [];
+  let at = 0;
+  for (const c of comments) {
+    const by = login(c);
+    const { text, words } = shownBody(c.body, limits.maxCommentChars);
+    if (!text) continue;
+    const label = by ? `${by}: ` : '';
+    // The cut below falls on the whole thread, so it can end inside a comment or before one: only the
+    // words in front of it were shown.
+    const read = words.slice(0, Math.max(0, limits.maxItemChars - at - label.length));
+    if (read) authored.push({ by, text: read });
+    blocks.push(label + text);
+    at += label.length + text.length + 2;
+  }
+  if (blocks.length === 0) return null;
   const unread = asCount(asRecord(t.comments).totalCount) - nodes(t.comments).length;
-  if (unread > 0) parts.push({ by: '', text: `[${unread} more comment(s) in this thread were not read]` });
+  if (unread > 0) blocks.push(`[${unread} more comment(s) in this thread were not read]`);
   const commentId = commentIdOf(first);
   const line = typeof t.line === 'number' ? t.line : typeof t.originalLine === 'number' ? t.originalLine : null;
   return {
+    authored,
     authorReplied: prAuthor !== '' && comments.slice(1).some((c) => login(c) === prAuthor),
     by: login(first),
     ...(commentId !== undefined ? { commentId } : {}),
@@ -216,21 +258,23 @@ function threadItem(t: Rec, prAuthor: string, limits: PrConversationLimits): Unk
     outdated: t.isOutdated === true,
     path: oneLine(asString(t.path), 300),
     resolved: t.isResolved === true,
-    text: cut(parts.map((c) => (c.by ? `${c.by}: ${c.text}` : c.text)).join('\n\n'), limits.maxItemChars),
+    text: cut(blocks.join('\n\n'), limits.maxItemChars),
     url: linkableUrl(first.url),
   };
 }
 
 function reviewItem(r: Rec, limits: PrConversationLimits): Unkeyed | null {
   if (r.state === 'PENDING') return null; // unsubmitted, as above
-  const text = shownBody(r.body, limits.maxItemChars);
+  const by = login(r);
+  const { text, words } = shownBody(r.body, limits.maxItemChars);
   if (!text) return null; // an approval with no words says nothing a finding could repeat
-  return { by: login(r), kind: 'review', state: oneLine(asString(r.state), 40), text, url: linkableUrl(r.url) };
+  return { authored: [{ by, text: words }], by, kind: 'review', state: oneLine(asString(r.state), 40), text, url: linkableUrl(r.url) };
 }
 
 function commentItem(c: Rec, limits: PrConversationLimits): Unkeyed | null {
-  const text = shownBody(c.body, limits.maxItemChars);
-  return text ? { by: login(c), kind: 'comment', text, url: linkableUrl(c.url) } : null;
+  const by = login(c);
+  const { text, words } = shownBody(c.body, limits.maxItemChars);
+  return text ? { authored: [{ by, text: words }], by, kind: 'comment', text, url: linkableUrl(c.url) } : null;
 }
 
 // The host line above an item: key first, then the facts. It starts at the left margin and every line
@@ -264,7 +308,7 @@ export function fetchPrConversation(input: PrConversationInput): PrConversationR
     '-F', `number=${input.pr}`,
   ]);
   // gh's own stderr can echo what it failed to authenticate with, so it is scanned like a body.
-  if (!res.ok) return { error: shownBody(res.error, 200).replace(/\s+/g, ' ') || 'gh failed', ok: false };
+  if (!res.ok) return { error: shownBody(res.error, 200).text.replace(/\s+/g, ' ') || 'gh failed', ok: false };
   let payload: Rec;
   try {
     payload = asRecord(JSON.parse(res.text));
@@ -343,7 +387,7 @@ export function conversationArtifact(c: PrConversation, runId: string): object {
     pr: c.pr,
     url: c.url,
     author: c.author,
-    items: c.items,
+    items: c.items.map(({ authored: _authored, ...item }) => item),
     omitted: c.omitted,
   };
 }
@@ -389,10 +433,22 @@ export function hasRaisedInput(c: RaisedContext | undefined): c is RaisedContext
 
 const normalize = (s: string): string => defangFence(s).replace(/\s+/g, ' ').trim();
 
+// The author's words the quote matches in one comment, or null. A thread is shown as `login: words`,
+// and a copy that starts at the label is an honest one, so the label may lead a quote of the comment's
+// opening words. It never counts towards the match or the length.
+function quotedIn(said: AuthoredText, quote: string): string | null {
+  const words = normalize(said.text);
+  if (words.includes(quote)) return quote;
+  const label = `${said.by}: `;
+  const rest = said.by && quote.startsWith(label) ? quote.slice(label.length) : '';
+  return rest.length >= RAISED_QUOTE_MIN && words.startsWith(rest) ? rest : null;
+}
+
 // The gate CLAIMS that an item already makes the finding's point; the host proves only what it can:
-// the item exists and the quoted words are in it, as shown. Whether it is the SAME point stays the
-// gate's judgment, which is why nothing but bulk posting may rest on it. Every fact on the record
-// (who, where, resolved, the reply target) comes from the API, never from the claim.
+// the item exists, and somebody wrote the quoted words in it where the gate could read them. Whether it
+// is the SAME point stays the gate's judgment, which is why nothing but bulk posting may rest on it.
+// Every fact on the record (who, where, resolved, the reply target) comes from the API, never from the
+// claim.
 export function verifyRaised(
   claim: unknown,
   ctx: RaisedContext | undefined
@@ -403,22 +459,27 @@ export function verifyRaised(
   const quote = normalize(asString(c.quote));
   const named = scrubControl(asString(c.ref)).slice(0, 20);
   if (quote.length < RAISED_QUOTE_MIN) return { ok: false, why: `its quote is under ${RAISED_QUOTE_MIN} characters` };
-  const kept = quote.length > RAISED_QUOTE_CAP ? `${quote.slice(0, RAISED_QUOTE_CAP - 1)}…` : quote;
+  const kept = (q: string): string => (q.length > RAISED_QUOTE_CAP ? `${q.slice(0, RAISED_QUOTE_CAP - 1)}…` : q);
   if (ref === DESCRIPTION_KEY) {
     const shown = ctx.directive ? directiveShown(ctx.directive) : '';
     if (!shown) return { ok: false, why: 'it cites the PR description, which the gate was not shown' };
-    if (!normalize(shown).includes(quote)) return { ok: false, why: 'its quote is not in the PR description as shown' };
-    return { ok: true, raised: { by: ctx.conversation.author, kind: 'description', quote: kept, ref, url: ctx.conversation.url } };
+    // The prompt shows the description raw, hidden HTML comments included (a template's instructions, a
+    // bot's state). Nobody reading the PR sees those, so a point that lives only there was not raised.
+    // Stripped AFTER the slice: a comment the budget cut open is an unclosed one.
+    if (!normalize(stripHtmlComments(shown)).includes(quote)) return { ok: false, why: 'its quote is not in the PR description as shown' };
+    return { ok: true, raised: { by: ctx.conversation.author, kind: 'description', quote: kept(quote), ref, url: ctx.conversation.url } };
   }
   const item = ctx.conversation.items.find((i) => i.key === ref);
   if (!item) return { ok: false, why: `"${named}" is not an item of the discussion shown` };
-  if (!normalize(item.text).includes(quote)) return { ok: false, why: `its quote is not in ${ref} as shown` };
+  // Inside ONE comment: words joined across two people are nobody's point.
+  const words = item.authored.map((a) => quotedIn(a, quote)).find((q) => q !== null);
+  if (!words) return { ok: false, why: `its quote is not in ${ref} as shown` };
   return {
     ok: true,
     raised: {
       by: item.by,
       kind: item.kind,
-      quote: kept,
+      quote: kept(words),
       ref,
       url: item.url,
       ...(item.kind === 'thread'

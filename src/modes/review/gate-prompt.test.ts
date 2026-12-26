@@ -354,7 +354,7 @@ describe('renderGatePrompt — the self-checks', () => {
   describe('the prior discussion', () => {
     const talk = (over: Partial<PrConversation> = {}): PrConversation => ({
       author: 'alice',
-      items: [{ by: 'bob', key: 'C1', kind: 'comment', text: 'The retry has no upper bound.', url: null }],
+      items: [{ authored: [{ by: 'bob', text: 'The retry has no upper bound.' }], by: 'bob', key: 'C1', kind: 'comment', text: 'The retry has no upper bound.', url: null }],
       omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null, ...over,
     });
 

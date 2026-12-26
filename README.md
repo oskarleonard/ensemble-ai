@@ -217,7 +217,7 @@ a verdict (`dependency-code`), and none moves a severity or the exit code.
 
 | Field | What it says | What the host does with it |
 | --- | --- | --- |
-| `raised` | a thread, a review, a comment or the PR description already makes this point | looks the gate's quote up in that item, then takes the link, the author, `resolved`, `outdated` and `authorReplied` from the API |
+| `raised` | a thread, a review, a comment or the PR description already makes this point | looks the gate's quote up in what a person wrote there (not in a hidden HTML comment, not in the host's own notes), then takes the link, the author, `resolved`, `outdated` and `authorReplied` from the API; a mark on a duplicate is copied onto the finding that would post |
 | `reach` | `who` hits a confirmed bug and through which path, with `size`: `all` · `some` · `rare` · `unshown` (worktree evidence only) | checks the shape, caps the text; advisory |
 | `premise: "dependency-code"` | the defect depends on what a third-party package's own code does, and the gate did not open that code | turns an `agree` into `unverified` (`downgradeReason: "dependency-code"`), and always sends the finding to the settler |
 | reason `manual-test: <step>` | an `unverified` only a physical device, a live third party or a deployed environment can decide | never sends it to the settler; the reason is the step for a person to do |
@@ -226,8 +226,8 @@ a verdict (`dependency-code`), and none moves a severity or the exit code.
 **The PR discussion is read by the gate alone.** On the PR path the engine fetches every review thread
 (resolved and outdated too), review body and PR comment through `gh`, late in the run. No reviewer is
 shown them, because an independent read is the point of having several. The text is untrusted: HTML
-comments are removed, secrets redacted, and it is fenced and cut to a budget, loudly. It can do one thing,
-mark a finding as already raised, so the most a hostile comment can achieve is to keep a finding out of a
+comments and image tags (a bot's badges) are removed, secrets redacted, and it is fenced and cut to a
+budget, loudly. It can do one thing, mark a finding as already raised, so the most a hostile comment can achieve is to keep a finding out of a
 staged review's inline comments, where the summary still lists it. The items land in the trail as
 `pr-conversation.json`, under the keys the records cite (`T1`, `R1`, `C1`, and `D` for the description),
 with the text the gate saw in `pr-conversation.md`. A failed fetch is one stderr line and no clause.

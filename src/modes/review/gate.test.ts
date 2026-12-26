@@ -1265,6 +1265,7 @@ describe('raised — an item of the PR discussion already makes the point (trail
     author: 'alice',
     items: [
       {
+        authored: [{ by: 'bob', text: 'The length read crashes on an empty value.' }, { by: 'alice', text: 'Will fix.' }],
         authorReplied: true, by: 'bob', commentId: 77, key: 'T1', kind: 'thread', line: 3, outdated: false, path: 'src/x.ts', resolved: false,
         text: 'bob: The length read crashes on an empty value.\n\nalice: Will fix.', url: 'https://github.com/octo/widgets/pull/7#discussion_r77',
       },
