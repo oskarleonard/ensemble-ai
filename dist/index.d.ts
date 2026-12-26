@@ -63,6 +63,7 @@ declare function conventionsFileClause(file: string): string;
 declare const DIRECTIVE_CLAUSE_BUDGET = 4000;
 declare const INTENT_CLAUSE_BUDGET = 16000;
 declare function intentClause(intent: string, budget?: number): string;
+declare function directiveShown(directive: string, budget?: number): string;
 declare function directiveClause(directive: string, budget?: number): string;
 declare function stripAgentInstructions(dir: string): string[];
 declare function stripAgentInstructionsAsync(dir: string): Promise<string[]>;
@@ -569,7 +570,7 @@ interface ClusterInfo {
 
 type FixStatus = 'keep' | 'narrow' | 'strike';
 type PostableStatus = 'postable' | 'escalated' | 'not-postable';
-declare const POSTABLE_CLASSES: readonly ["bug", "quality"];
+declare const POSTABLE_CLASSES: readonly ["bug", "docs", "quality"];
 type PostableClass = (typeof POSTABLE_CLASSES)[number];
 interface PostableSuggestion {
     replacement: string;
@@ -730,11 +731,216 @@ declare function holisticCapWasLifted(r: GateVerdictRecord): boolean;
 declare function capHolisticSeverity(r: GateVerdictRecord): GateVerdictRecord;
 declare function applyHolisticPolicy(records: GateVerdictRecord[], entryById: ReadonlyMap<string, HolisticEntry | undefined>, deps: HolisticPolicyDeps | null): GateVerdictRecord[];
 
+interface PostingPosture {
+    inlineSeverityFloor: Severity;
+    maxSuggestionLines: number;
+    suggestionCap: number;
+}
+declare const SUGGESTION_HARD_CAP = 3;
+declare const DEFAULT_POSTURE: PostingPosture;
+declare function resolvePosture(raw: unknown): PostingPosture;
+declare function loadPostingPosture(profile: ReviewProfile, configPath?: string): PostingPosture;
+declare function meetsInlineFloor(severity: Severity, floor: Severity): boolean;
+
+declare const STAGE_MARKER = "<!-- ensemble-ai:staged-review v1 -->";
+declare function defuseUntrusted(s: string): string;
+declare function findingTrailer(r: GateVerdictRecord): string;
+declare function parseTrailerIds(text: string): string[];
+declare function isEnsembleStagedReview(body: string | null | undefined): boolean;
+interface PlacedFinding {
+    record: GateVerdictRecord;
+    suggestion: PostableSuggestion | null;
+}
+interface StageCounts {
+    inline: number;
+    quality: number;
+    raised?: number;
+    reviewersRun: number;
+    suggestions: number;
+    unanchored: number;
+}
+interface StagePlan {
+    counts: StageCounts;
+    inline: PlacedFinding[];
+    quality: GateVerdictRecord[];
+    raised: GateVerdictRecord[];
+    unanchored: GateVerdictRecord[];
+}
+declare function planPlacement(records: GateVerdictRecord[], opts: {
+    posture: PostingPosture;
+    reviewersRun: number;
+}): StagePlan;
+declare function renderInlineComment(placed: PlacedFinding, reviewersRun: number): string;
+interface SummaryBodyInput {
+    evidenceNote?: string;
+    headSha: string;
+    plan: StagePlan;
+    reviewerIds: string[];
+}
+declare function renderSummaryBody(input: SummaryBodyInput): string;
+interface StagedComment {
+    body: string;
+    line: number;
+    path: string;
+    side: 'RIGHT';
+}
+interface StagedReviewPayload {
+    body: string;
+    comments: StagedComment[];
+    commit_id: string;
+}
+declare function buildStagedReviewPayload(input: SummaryBodyInput): StagedReviewPayload;
+
+type GhResult = {
+    error: string;
+    ok: false;
+} | {
+    ok: true;
+    text: string;
+};
+type GhRunner = (args: string[], input?: string) => GhResult;
+interface StageTarget {
+    owner: string;
+    pr: number;
+    repo: string;
+}
+interface StageSuccess {
+    ok: true;
+    replaced: boolean;
+    url: string | null;
+}
+interface StageFailure {
+    error: string;
+    kind: 'foreign-pending' | 'gh-failed' | 'head-moved' | 'unbound-head' | 'unreadable';
+    ok: false;
+}
+type StageResult = StageFailure | StageSuccess;
+declare function isCommitSha(s: string): boolean;
+declare function checkFreshness(reviewedHeadSha: string, liveHeadSha: string): {
+    error: string;
+    ok: false;
+} | {
+    ok: true;
+};
+interface ReviewSummary {
+    body?: string | null;
+    id?: number;
+    state?: string;
+}
+type PendingState = {
+    id: number;
+    kind: 'foreign';
+} | {
+    id: number;
+    kind: 'ours';
+} | {
+    kind: 'none';
+};
+declare function classifyPending(reviews: ReviewSummary[]): PendingState;
+declare function parseReviewSummaries(text: string): ReviewSummary[];
+declare function stageReview(payload: StagedReviewPayload, target: StageTarget, deps: {
+    gh: GhRunner;
+    log?: (m: string) => void;
+    reviewedHeadSha: string;
+}): StageResult;
+
+declare const PR_CONVERSATION_TRAIL_FILE = "pr-conversation.json";
+declare const PR_CONVERSATION_TEXT_FILE = "pr-conversation.md";
+declare const PR_CONVERSATION_SCHEMA_VERSION = 1;
+type PrConversationKind = 'comment' | 'review' | 'thread';
+type RaisedKind = PrConversationKind | 'description';
+interface PrConversationLimits {
+    maxChars: number;
+    maxCommentChars: number;
+    maxItemChars: number;
+}
+declare const PR_CONVERSATION_LIMITS: PrConversationLimits;
+interface PrConversationItem {
+    by: string;
+    key: string;
+    kind: PrConversationKind;
+    text: string;
+    url: string | null;
+    authorReplied?: boolean;
+    commentId?: number;
+    line?: number | null;
+    outdated?: boolean;
+    path?: string;
+    resolved?: boolean;
+    state?: string;
+}
+interface PrConversation {
+    author: string;
+    items: PrConversationItem[];
+    omitted: string[];
+    pr: number;
+    repoSlug: string;
+    text: string;
+    url: string | null;
+}
+type PrConversationResult = {
+    conversation: PrConversation;
+    ok: true;
+} | {
+    error: string;
+    ok: false;
+};
+interface PrConversationInput {
+    gh: GhRunner;
+    limits?: Partial<PrConversationLimits>;
+    pr: number;
+    repoSlug: string;
+}
+declare function linkableUrl(v: unknown): string | null;
+declare function stripHtmlComments(s: string): string;
+declare function fetchPrConversation(input: PrConversationInput): PrConversationResult;
+declare function conversationArtifact(c: PrConversation, runId: string): object;
+declare function describeConversation(c: PrConversation): string;
+interface RaisedPoint {
+    authorReplied?: boolean;
+    by: string;
+    commentId?: number;
+    kind: RaisedKind;
+    outdated?: boolean;
+    quote: string;
+    ref: string;
+    resolved?: boolean;
+    url: string | null;
+}
+interface RaisedContext {
+    conversation: PrConversation;
+    directive?: string;
+}
+declare const DESCRIPTION_KEY = "D";
+declare const RAISED_QUOTE_MIN = 12;
+declare function hasRaisedInput(c: RaisedContext | undefined): c is RaisedContext;
+declare function verifyRaised(claim: unknown, ctx: RaisedContext | undefined): {
+    ok: true;
+    raised: RaisedPoint;
+} | {
+    ok: false;
+    why: string;
+};
+declare function conversationClause(ctx: RaisedContext): string;
+declare const RAISED_CONTRACT = "\n- \"raised\" (optional, on any verdict EXCEPT \"false\"): an item of the prior discussion already makes the\n  SAME POINT as this finding: the same defect, in the same place or from the same root cause. Send\n  {\"ref\": \"T3\", \"quote\": \"<words copied from that item>\"}. The same file, the same topic or a nearby\n  question is NOT the same point, and in doubt you omit it. \"ref\" is one key named above; use \"D\", when\n  it is named, only for a description that itself states this defect, limit or trade-off. \"quote\" is\n  at least 12 characters copied exactly from that one item, from the words that make the point. The\n  host looks the quote up there and drops the field when it is not found. Send it on EVERY finding that\n  repeats the point. Judge the finding on the code first: \"raised\" never changes the verdict, and a\n  true finding stays \"agree\" when somebody else said it before.";
+
+declare const REACH_SIZES: readonly ["all", "some", "rare", "unshown"];
+type ReachSize = (typeof REACH_SIZES)[number];
+interface FindingReach {
+    evidence: string;
+    size: ReachSize;
+    who: string;
+}
+declare const REACH_TEXT_CAP = 300;
+declare function parseReach(v: unknown): FindingReach | null;
+
 declare const GATE_VERDICTS: readonly ["agree", "partial", "false", "unverified"];
 type GateVerdict = (typeof GATE_VERDICTS)[number];
-declare const DOWNGRADE_REASONS: readonly ["truncated", "invalid-citation", "duplicate", "missing", "bad-enum", "packet-fail", "gate-failed", "unknown-schema", "trail-write-failed", "reference-not-found", "external-testimony", "pre-existing", "doc-key-unknown", "stale-doc", "doc-quote-not-found", "doc-quote-non-normative", "code-site-missing"];
+declare const DOWNGRADE_REASONS: readonly ["truncated", "invalid-citation", "duplicate", "missing", "bad-enum", "packet-fail", "gate-failed", "unknown-schema", "trail-write-failed", "reference-not-found", "external-testimony", "dependency-code", "pre-existing", "doc-key-unknown", "stale-doc", "doc-quote-not-found", "doc-quote-non-normative", "code-site-missing"];
 type DowngradeReason = (typeof DOWNGRADE_REASONS)[number];
 type AnchorSide = 'new' | 'old' | null;
+declare const PREMISE_FLAGS: readonly ["external-testimony", "dependency-code"];
+type PremiseFlag = (typeof PREMISE_FLAGS)[number];
 declare const SCOPE_KINDS: readonly ["in-diff", "in-file", "blast-radius", "pre-existing", "unknown"];
 type ScopeKind = (typeof SCOPE_KINDS)[number];
 interface FindingScope {
@@ -747,8 +953,11 @@ interface FindingScope {
 }
 declare const SETTLEMENT_OUTCOMES: readonly ["confirmed", "refuted", "inconclusive"];
 type SettlementOutcome = (typeof SETTLEMENT_OUTCOMES)[number];
+declare const SETTLEMENT_CONTROLS: readonly ["differs", "same", "none"];
+type SettlementControl = (typeof SETTLEMENT_CONTROLS)[number];
 interface SettlementRecord {
     command: string;
+    control?: SettlementControl;
     findingId: string;
     outcome: SettlementOutcome;
     reason: string;
@@ -782,7 +991,9 @@ interface GateVerdictRecord {
     postableStatus: PostableStatus;
     postableSuggestion: PostableSuggestion | null;
     verifiedKernel?: VerifiedKernel;
-    premise?: 'external-testimony';
+    premise?: PremiseFlag;
+    raised?: RaisedPoint;
+    reach?: FindingReach;
     rawVerdict: string | null;
     scope?: FindingScope;
     reason: string;
@@ -1219,117 +1430,6 @@ declare const CONVENTIONS_INLINE_MAX = 32000;
 declare function conventionsPointer(file: string, chars: number, files?: number): string;
 declare const DEFAULT_OBJECTIVE = "Adversarial cross-vendor review of a code diff \u2014 find correctness, security, and convention issues a same-vendor author might miss.";
 declare function runReviewMode(opts: ReviewModeOptions): Promise<ReviewModeResult>;
-
-interface PostingPosture {
-    inlineSeverityFloor: Severity;
-    maxSuggestionLines: number;
-    suggestionCap: number;
-}
-declare const SUGGESTION_HARD_CAP = 3;
-declare const DEFAULT_POSTURE: PostingPosture;
-declare function resolvePosture(raw: unknown): PostingPosture;
-declare function loadPostingPosture(profile: ReviewProfile, configPath?: string): PostingPosture;
-declare function meetsInlineFloor(severity: Severity, floor: Severity): boolean;
-
-declare const STAGE_MARKER = "<!-- ensemble-ai:staged-review v1 -->";
-declare function defuseUntrusted(s: string): string;
-declare function findingTrailer(r: GateVerdictRecord): string;
-declare function parseTrailerIds(text: string): string[];
-declare function isEnsembleStagedReview(body: string | null | undefined): boolean;
-interface PlacedFinding {
-    record: GateVerdictRecord;
-    suggestion: PostableSuggestion | null;
-}
-interface StageCounts {
-    inline: number;
-    quality: number;
-    reviewersRun: number;
-    suggestions: number;
-    unanchored: number;
-}
-interface StagePlan {
-    counts: StageCounts;
-    inline: PlacedFinding[];
-    quality: GateVerdictRecord[];
-    unanchored: GateVerdictRecord[];
-}
-declare function planPlacement(records: GateVerdictRecord[], opts: {
-    posture: PostingPosture;
-    reviewersRun: number;
-}): StagePlan;
-declare function renderInlineComment(placed: PlacedFinding, reviewersRun: number): string;
-interface SummaryBodyInput {
-    evidenceNote?: string;
-    headSha: string;
-    plan: StagePlan;
-    reviewerIds: string[];
-}
-declare function renderSummaryBody(input: SummaryBodyInput): string;
-interface StagedComment {
-    body: string;
-    line: number;
-    path: string;
-    side: 'RIGHT';
-}
-interface StagedReviewPayload {
-    body: string;
-    comments: StagedComment[];
-    commit_id: string;
-}
-declare function buildStagedReviewPayload(input: SummaryBodyInput): StagedReviewPayload;
-
-type GhResult = {
-    error: string;
-    ok: false;
-} | {
-    ok: true;
-    text: string;
-};
-type GhRunner = (args: string[], input?: string) => GhResult;
-interface StageTarget {
-    owner: string;
-    pr: number;
-    repo: string;
-}
-interface StageSuccess {
-    ok: true;
-    replaced: boolean;
-    url: string | null;
-}
-interface StageFailure {
-    error: string;
-    kind: 'foreign-pending' | 'gh-failed' | 'head-moved' | 'unbound-head' | 'unreadable';
-    ok: false;
-}
-type StageResult = StageFailure | StageSuccess;
-declare function isCommitSha(s: string): boolean;
-declare function checkFreshness(reviewedHeadSha: string, liveHeadSha: string): {
-    error: string;
-    ok: false;
-} | {
-    ok: true;
-};
-interface ReviewSummary {
-    body?: string | null;
-    id?: number;
-    state?: string;
-}
-type PendingState = {
-    id: number;
-    kind: 'foreign';
-} | {
-    id: number;
-    kind: 'ours';
-} | {
-    kind: 'none';
-};
-declare function classifyPending(reviews: ReviewSummary[]): PendingState;
-declare function parseReviewSummaries(text: string): ReviewSummary[];
-declare function stageReview(payload: StagedReviewPayload, target: StageTarget, deps: {
-    gh: GhRunner;
-    log?: (m: string) => void;
-    reviewedHeadSha: string;
-}): StageResult;
 
 interface CiEvidenceLimits {
     maxAnnotationChecks: number;
@@ -1809,4 +1909,4 @@ declare function resolveMode(v: string): string;
 declare function isMode(v: string): v is ModeName;
 declare function isImplemented(mode: ModeName): boolean;
 
-export { AGENT_INSTRUCTION_NAMES, type AcquireDiffOpts, type AcquiredDiff, type AgreementPoint, BASE_TIP_REF, type BrainstormClaudeSeams, type BrainstormOptions, BrainstormResult, type BuildReceiptResult, CI_EVIDENCE_BOTH_REASON, CI_EVIDENCE_LIMITS, CI_EVIDENCE_TRAIL_FILE, CI_OUTPUT_PATTERNS, CLAUDE_CAPABILITY_FENCE, CLAUDE_EFFORTS, CLAUDE_EVIDENCE_MAX_TURNS, CLAUDE_INACTIVITY_TIMEOUT_MS, CLAUDE_READ_TOOLS, CLAUDE_REVIEW_DENIED_TOOLS, CLAUDE_WEB_MAX_TURNS, CLAUDE_WEB_TOOLS, CODEX_INACTIVITY_TIMEOUT_MS, CODEX_RETRY_NOTE_RE, CODEX_SANDBOX_PROFILE, CODEX_STDIN_BANNER, COLD_PEER_ROLE, CONVENTIONS_INLINE_MAX, CONVENTIONS_IN_TREE_DIR, CONVENTIONS_IN_TREE_FILE, CONVENTIONS_IN_TREE_REL, CONVENTIONS_TOUCH_NEEDLE, CORE_WORKTREE_REVIEW_TIMEOUT_MS, type CiEvidenceInput, type CiEvidenceLimits, type CiEvidenceResolution, type CiEvidenceResult, type ClaudeSeatFence, type ClaudeVoiceFence, type ClaudeVoiceSeams, type CodeReviewSeatPromptArgs, type CodexFailKind, type CodexReviewResult, type CodexReviewSeams, type CodexSandboxPaths, type ConsultResult, type ConsultSynthesis, type ConventionCitation, type ConventionFileEntry, type ConventionManifest, type ConventionReader, type ConventionSpan, type ConventionTier, type ConventionsIndex, type ConventionsLayout, type ConventionsRead, type Coverage, type CoverageFileEntry, type CoveragePolicy, Critique, CritiqueStance, DEFAULT_COVERAGE_CEILING, DEFAULT_OBJECTIVE, DEFAULT_POSTURE, DEFAULT_VOICE_TIMEOUT_MS$1 as DEFAULT_VOICE_TIMEOUT_MS, DIRECTIVE_CLAUSE_BUDGET, type DepManifestHit, type DepSurfaceResult, type DiffMode, type DiffReviewReason, type DiffReviewReceipt, type DiffReviewState, type DivergencePoint, DocRef, ENSEMBLE_CONFIG_PATH, EVIDENCE_CLASSES, EVIDENCE_MANIFEST_FILE, EVIDENCE_MANIFEST_SCHEMA_VERSION, EVIDENCE_SEATS, type EgressDenial, type EgressProxy, type EnsureGrokLoginOpts, type EvidenceClass, type EvidenceGap, type EvidenceManifest, type EvidenceMap, type EvidenceSeat, FILE_CONTEXT_BUDGET, type FileDiff, type FileKind, type FixtureAnchor, type FixtureScore, GROK_CLI_SANDBOX, GROK_INACTIVITY_TIMEOUT_MS, GROK_LOGIN_EXPIRY_FAIL_PREFIX, GROK_LOGIN_MARGIN_MS, GROK_PACKET_REVIEW_TIMEOUT_MS, GROK_PREFLIGHT_CANCELLED_WHY, GROK_REVIEW_TOOLS, GROK_SANDBOX_PROFILE, GROK_STATUS_API_KEY, GROK_STATUS_AUTHENTICATED_VIA_PREFIX, GROK_STATUS_LOGGED_IN_PREFIX, GROK_STATUS_NOT_AUTHENTICATED, GROK_STREAM_LIMIT, GROK_WEB_TOOL, GROK_WORKTREE_REVIEW_TIMEOUT_MS, type GatherConfig, type GatheredConventions, type GhResult, type GhRunner, type GitRun, type GitRunAsync, GrokLoginExpiryError, type GrokModelsResult, type GrokModelsRun, type GrokModelsRunner, GrokPreflightCancelledError, type GrokStreamSummary, type GrokToolFence, HARNESS_SEATS, HOLISTIC_DEFAULTS, HOLISTIC_MIN_ANCHOR_NONWS, HOLISTIC_SEAT_ID, HOLISTIC_SEVERITY_CAP, type HarnessSeat, type HolisticEntry, type HolisticFixture, type HolisticPlan, type HolisticPolicyDeps, type HolisticPromptArgs, type HolisticProvenance, type HolisticRunner, type HolisticSeatFlags, type HolisticSite, type HolisticSiteRole, IMPLEMENTED_MODES, INTENT_CLAUSE_BUDGET, Idea, type InlineSecretHit, type JudgeSpec, MDNS_RESPONDER_SOCKET, MODES, MODE_ALIASES, type ManifestBlob, type ModeName, type NearMiss, OPERATOR_REVIEW_METHOD, type OmitReason, POLICY_VERSIONS, POLICY_VERSION_EVIDENCE, POLICY_VERSION_LEGACY, type PacketsReady, type ParseDiffOptions, type ParsedCritique, type ParsedIdeas, type ParsedSynthesis, type PeerReviewerRecord, type PendingState, type PersistReviewInput, type PlacedFinding, type PlantedPositive, type PolicyHashInputs, type PostingPosture, type PrPushContext, type PreflightError, type PreflightErrorKind, type PushFenceVerdict, QUALIFY_PROBE_PORT, QUALITY_LENS, REPO_CONVENTIONS_CONFIG, REPO_CONVENTIONS_CONFIG_MAX_BYTES, REPO_LOCATION_ENV, RETRIES_ON_PACKET, REVIEWERS_FILE, REVIEWER_DEFAULTS, REVIEW_ADAPTERS, REVIEW_TIMEOUT_MS, RankedIdea, RawIdea, type ReadDepth, type ReceiptCoverage, type ReceiptKey, type RepoConventionsConfig, type RepoLocation, ResolvedVoiceConfig, type ReviewEvidence, ReviewFinding, type ReviewModeOptions, type ReviewModeResult, ReviewPacket, type ReviewPart, ReviewProfile, type ReviewSummary, ReviewerConfig, type ReviewerExec, type ReviewerExecOpts, type ReviewerExecResult, ReviewerId, type RiskyImportHit, type RunHolisticLensOptions, type RunReviewOpts, SANDBOX_WRITABLE_TMP, SKELETON_TRAIL_FILE, STAGE_MARKER, STREAM_CUT_EVENT, STREAM_DELTAS_KEPT_EVENT, STRIPPED_INSTRUCTION_PATHS, SUGGESTION_HARD_CAP, type SandboxProfileMap, type SandboxProfileRef, type ScoredFinding, type SeatCancel, SeatDiagnostics, type SeatTimeoutReason, type SeatUsage, type SecretScanResult, type SensitivePathHit, Severity, type SiteCheck, type SiteReader, type StageCounts, type StageFailure, type StagePlan, type StageResult, type StageSuccess, type StageTarget, type StagedComment, type StagedReviewPayload, type StartEgressProxyOpts, StoredReview, type StreamResultEvent, type SummaryBodyInput, SynthesisResult, THIN_MIN_PART_BYTES, THIN_OUTPUT_TOKENS_PER_KB, TRANSIENT_FAST_FAIL_MS, TRANSIENT_RETRY_DELAYS_MS, TerminalState, type TextSecretHit, UNTRUSTED_INSTRUCTIONS_CLAUSE, USAGE_LIMIT_FAIL_PREFIX, VOICES_FILE, VOICE_ADAPTERS, VOICE_DEFAULTS, type VerifySandboxPaths, type VoiceAnswerResult, VoiceConfig, VoiceCritiqueResult$1 as VoiceCritiqueResult, VoiceGenerateResult, VoiceId, type VoiceRunResult, type VoicesSeatSpec, type Worktree, type WorktreeEvidence, acquireDiff, allowedRootsFromConfig, applyHolisticPolicy, asRecord, assertRosterAdvisors, attemptFailureWhy, baseFetchRefspec, boundedStreamHeadTail, boundedStreamTail, buildClaudeEvidenceArgs, buildClaudeReviewArgs, buildClaudeVoiceArgs, buildCodexReviewArgs, buildCodexWorktreeArgs, buildDiffReceipt, buildEvidenceManifest, buildGrokReviewArgs, buildStagedReviewPayload, canonicalizeDiff, capHolisticSeverity, checkFreshness, classifyFileKind, classifyGitError, classifyPending, claudeAdvisorArgs, claudeAdvisorEnv, claudeFenceProfile, claudeWorktreePromptSuffix, codexRetryNote, codexSandboxSupported, codexStreamFailure, computeCoverage, computePolicyHash, computePolicyHashAt, index as consult, conventionsAwareReader, conventionsFileClause, conventionsIndex, conventionsPointer, conventionsReadOf, conventionsStep, coverageCounts, coverageShortfall, defaultCodexSandboxPaths, defaultReceiptStore, defuseUntrusted, describeUsage, diffDigest, directiveClause, effectiveSshFrom, ensureGrokLogin, ensureSandboxProfile, escapesRoot, evaluatePushFence, evidenceShortfall, extractDirRefs, extractGrokText, extractIncludes, extractRefs, extractStreamResult, fallbackSynthesis$1 as fallbackSynthesis, fetchCiEvidence, findQuoteSpan, findQuoteSpans, findingTrailer, formatEvidenceShortfall, fsConventionReader, gatherConventions, gitConventionReader, gitHasCommit, gitRootEntriesAtHead, grokAllowedTools, grokLoginWarningLine, grokToolFence, hasDepSurface, hasGeneratedFirstLine, hasGeneratedHeader, holisticCapWasLifted, homeReadDenyRules, intentClause, isCommitSha, isConventionsDoc, isDiffReviewed, isEnsembleStagedReview, isEvidenceClass, isEvidenceSeat, isGrokLoginExpiryFailure, isHolisticRecord, isImplemented, isMode, isPolicyVersion, isPreflightError, isRetryableApiStatus, isSettledApiFailure, isStrippedPath, isTestPath, isTransientApiErrorReply, isUnder, isUnsafeReadRoot, isUsageLimitFailure, isUsageLimitReply, joinStreamHeadTail, judgeConfig, keyOf, killTree, listReviewers, listVoices, loadHolisticFixture, loadHolisticSeat, loadJudge, loadPostingPosture, loadReviewers, loadVoices, loadVoicesSeat, makeEscalatingKill, makeNeutralSeatCwd, makeOwnerOnlyTempDir, materializeWorktree, materializeWorktreeAsync, materializedDiffClause, meetsInlineFloor, memoryConventionReader, missingConfig, omittedLine, packetRetryAfterWorktree, parseConventionCitation, parseCritique, parseDiffFiles, parseGrokStream, parseHolisticSites, parseIdeas, parseJudge, parseLsTree, parsePushContext, parseReviewSummaries, parseReviewers, parseSeatAdvisor, parseSeatUsage, parseSynthesis, parseTrailerIds, parseVoices, persistReview, persistedGrokStream, pickSynthesizer$1 as pickSynthesizer, planPlacement, proxyEnv, readConventionsLayout, readDepthOf, readEnsembleConfig, readOnlyWorktreeClause, readReadableSurface, readReceipt, readReview, readReviewsForRun, reapWorktree, reapWorktreeAsync, receiptIdentityMatches, receiptKeyHash, receiptPath, receiptPolicyVersion, redactUrlCredentials, remoteSlug, renderCodeReviewSeatPrompt, renderCodexSandboxProfile, renderCritiquePrompt, renderGeneratePrompt, renderHolisticPrompt, renderInlineComment, renderSummaryBody, renderSynthesisPrompt, renderVerifySandboxProfile, repoConventionsConfig, repoIdFromSlug, repoTreePath, resolveBase, resolveBin, resolveCiEvidence, resolveClaudeBin, resolveCodexBin, resolveGrokBin, resolveHolisticPlan, resolveHolisticSeat, resolveInRepo, resolveMode, resolvePolicyVersion, resolvePosture, resolveReceipt, resolveRepoId, resolveRepoLocation, resolveRepoLocationAsync, resolveReviewSandbox, resolveReviewer, resolveVoicesSeat, reviewDir, reviewMethod, rootAllowed, runBrainstormMode, runClaudeReview, runClaudeReviewVoice, runClaudeVoice, runCodexReview, runGrokReview, runHolisticLens, runReviewMode, runReviewerExec, sanitizePathSegment, scanDependencySurface, scanDiffForSecrets, scanTextForSecrets, scoreHolisticFixture, scrubRepoEnv, seatFailureMeta, setContextBudget, sha256Hex, stageReview, startEgressProxy, stripAgentInstructions, stripAgentInstructionsAsync, summarizeCoverage, toCodexResult, trackSeatCancel, transportEnv, validateReceiptShape, verifyFixtureAnchors, verifySiteAtHead, worktreeFirstLineReader, worktreeReader, wrapWithSandbox, writeCodexSandboxProfile, writeConventionsInTree, writeEvidenceManifest, writeExclusive, writeReceipt, writeTrailFile };
+export { AGENT_INSTRUCTION_NAMES, type AcquireDiffOpts, type AcquiredDiff, type AgreementPoint, BASE_TIP_REF, type BrainstormClaudeSeams, type BrainstormOptions, BrainstormResult, type BuildReceiptResult, CI_EVIDENCE_BOTH_REASON, CI_EVIDENCE_LIMITS, CI_EVIDENCE_TRAIL_FILE, CI_OUTPUT_PATTERNS, CLAUDE_CAPABILITY_FENCE, CLAUDE_EFFORTS, CLAUDE_EVIDENCE_MAX_TURNS, CLAUDE_INACTIVITY_TIMEOUT_MS, CLAUDE_READ_TOOLS, CLAUDE_REVIEW_DENIED_TOOLS, CLAUDE_WEB_MAX_TURNS, CLAUDE_WEB_TOOLS, CODEX_INACTIVITY_TIMEOUT_MS, CODEX_RETRY_NOTE_RE, CODEX_SANDBOX_PROFILE, CODEX_STDIN_BANNER, COLD_PEER_ROLE, CONVENTIONS_INLINE_MAX, CONVENTIONS_IN_TREE_DIR, CONVENTIONS_IN_TREE_FILE, CONVENTIONS_IN_TREE_REL, CONVENTIONS_TOUCH_NEEDLE, CORE_WORKTREE_REVIEW_TIMEOUT_MS, type CiEvidenceInput, type CiEvidenceLimits, type CiEvidenceResolution, type CiEvidenceResult, type ClaudeSeatFence, type ClaudeVoiceFence, type ClaudeVoiceSeams, type CodeReviewSeatPromptArgs, type CodexFailKind, type CodexReviewResult, type CodexReviewSeams, type CodexSandboxPaths, type ConsultResult, type ConsultSynthesis, type ConventionCitation, type ConventionFileEntry, type ConventionManifest, type ConventionReader, type ConventionSpan, type ConventionTier, type ConventionsIndex, type ConventionsLayout, type ConventionsRead, type Coverage, type CoverageFileEntry, type CoveragePolicy, Critique, CritiqueStance, DEFAULT_COVERAGE_CEILING, DEFAULT_OBJECTIVE, DEFAULT_POSTURE, DEFAULT_VOICE_TIMEOUT_MS$1 as DEFAULT_VOICE_TIMEOUT_MS, DESCRIPTION_KEY, DIRECTIVE_CLAUSE_BUDGET, type DepManifestHit, type DepSurfaceResult, type DiffMode, type DiffReviewReason, type DiffReviewReceipt, type DiffReviewState, type DivergencePoint, DocRef, ENSEMBLE_CONFIG_PATH, EVIDENCE_CLASSES, EVIDENCE_MANIFEST_FILE, EVIDENCE_MANIFEST_SCHEMA_VERSION, EVIDENCE_SEATS, type EgressDenial, type EgressProxy, type EnsureGrokLoginOpts, type EvidenceClass, type EvidenceGap, type EvidenceManifest, type EvidenceMap, type EvidenceSeat, FILE_CONTEXT_BUDGET, type FileDiff, type FileKind, type FindingReach, type FixtureAnchor, type FixtureScore, GROK_CLI_SANDBOX, GROK_INACTIVITY_TIMEOUT_MS, GROK_LOGIN_EXPIRY_FAIL_PREFIX, GROK_LOGIN_MARGIN_MS, GROK_PACKET_REVIEW_TIMEOUT_MS, GROK_PREFLIGHT_CANCELLED_WHY, GROK_REVIEW_TOOLS, GROK_SANDBOX_PROFILE, GROK_STATUS_API_KEY, GROK_STATUS_AUTHENTICATED_VIA_PREFIX, GROK_STATUS_LOGGED_IN_PREFIX, GROK_STATUS_NOT_AUTHENTICATED, GROK_STREAM_LIMIT, GROK_WEB_TOOL, GROK_WORKTREE_REVIEW_TIMEOUT_MS, type GatherConfig, type GatheredConventions, type GhResult, type GhRunner, type GitRun, type GitRunAsync, GrokLoginExpiryError, type GrokModelsResult, type GrokModelsRun, type GrokModelsRunner, GrokPreflightCancelledError, type GrokStreamSummary, type GrokToolFence, HARNESS_SEATS, HOLISTIC_DEFAULTS, HOLISTIC_MIN_ANCHOR_NONWS, HOLISTIC_SEAT_ID, HOLISTIC_SEVERITY_CAP, type HarnessSeat, type HolisticEntry, type HolisticFixture, type HolisticPlan, type HolisticPolicyDeps, type HolisticPromptArgs, type HolisticProvenance, type HolisticRunner, type HolisticSeatFlags, type HolisticSite, type HolisticSiteRole, IMPLEMENTED_MODES, INTENT_CLAUSE_BUDGET, Idea, type InlineSecretHit, type JudgeSpec, MDNS_RESPONDER_SOCKET, MODES, MODE_ALIASES, type ManifestBlob, type ModeName, type NearMiss, OPERATOR_REVIEW_METHOD, type OmitReason, POLICY_VERSIONS, POLICY_VERSION_EVIDENCE, POLICY_VERSION_LEGACY, PR_CONVERSATION_LIMITS, PR_CONVERSATION_SCHEMA_VERSION, PR_CONVERSATION_TEXT_FILE, PR_CONVERSATION_TRAIL_FILE, type PacketsReady, type ParseDiffOptions, type ParsedCritique, type ParsedIdeas, type ParsedSynthesis, type PeerReviewerRecord, type PendingState, type PersistReviewInput, type PlacedFinding, type PlantedPositive, type PolicyHashInputs, type PostingPosture, type PrConversation, type PrConversationInput, type PrConversationItem, type PrConversationKind, type PrConversationLimits, type PrConversationResult, type PrPushContext, type PreflightError, type PreflightErrorKind, type PushFenceVerdict, QUALIFY_PROBE_PORT, QUALITY_LENS, RAISED_CONTRACT, RAISED_QUOTE_MIN, REACH_SIZES, REACH_TEXT_CAP, REPO_CONVENTIONS_CONFIG, REPO_CONVENTIONS_CONFIG_MAX_BYTES, REPO_LOCATION_ENV, RETRIES_ON_PACKET, REVIEWERS_FILE, REVIEWER_DEFAULTS, REVIEW_ADAPTERS, REVIEW_TIMEOUT_MS, type RaisedContext, type RaisedKind, type RaisedPoint, RankedIdea, RawIdea, type ReachSize, type ReadDepth, type ReceiptCoverage, type ReceiptKey, type RepoConventionsConfig, type RepoLocation, ResolvedVoiceConfig, type ReviewEvidence, ReviewFinding, type ReviewModeOptions, type ReviewModeResult, ReviewPacket, type ReviewPart, ReviewProfile, type ReviewSummary, ReviewerConfig, type ReviewerExec, type ReviewerExecOpts, type ReviewerExecResult, ReviewerId, type RiskyImportHit, type RunHolisticLensOptions, type RunReviewOpts, SANDBOX_WRITABLE_TMP, SKELETON_TRAIL_FILE, STAGE_MARKER, STREAM_CUT_EVENT, STREAM_DELTAS_KEPT_EVENT, STRIPPED_INSTRUCTION_PATHS, SUGGESTION_HARD_CAP, type SandboxProfileMap, type SandboxProfileRef, type ScoredFinding, type SeatCancel, SeatDiagnostics, type SeatTimeoutReason, type SeatUsage, type SecretScanResult, type SensitivePathHit, Severity, type SiteCheck, type SiteReader, type StageCounts, type StageFailure, type StagePlan, type StageResult, type StageSuccess, type StageTarget, type StagedComment, type StagedReviewPayload, type StartEgressProxyOpts, StoredReview, type StreamResultEvent, type SummaryBodyInput, SynthesisResult, THIN_MIN_PART_BYTES, THIN_OUTPUT_TOKENS_PER_KB, TRANSIENT_FAST_FAIL_MS, TRANSIENT_RETRY_DELAYS_MS, TerminalState, type TextSecretHit, UNTRUSTED_INSTRUCTIONS_CLAUSE, USAGE_LIMIT_FAIL_PREFIX, VOICES_FILE, VOICE_ADAPTERS, VOICE_DEFAULTS, type VerifySandboxPaths, type VoiceAnswerResult, VoiceConfig, VoiceCritiqueResult$1 as VoiceCritiqueResult, VoiceGenerateResult, VoiceId, type VoiceRunResult, type VoicesSeatSpec, type Worktree, type WorktreeEvidence, acquireDiff, allowedRootsFromConfig, applyHolisticPolicy, asRecord, assertRosterAdvisors, attemptFailureWhy, baseFetchRefspec, boundedStreamHeadTail, boundedStreamTail, buildClaudeEvidenceArgs, buildClaudeReviewArgs, buildClaudeVoiceArgs, buildCodexReviewArgs, buildCodexWorktreeArgs, buildDiffReceipt, buildEvidenceManifest, buildGrokReviewArgs, buildStagedReviewPayload, canonicalizeDiff, capHolisticSeverity, checkFreshness, classifyFileKind, classifyGitError, classifyPending, claudeAdvisorArgs, claudeAdvisorEnv, claudeFenceProfile, claudeWorktreePromptSuffix, codexRetryNote, codexSandboxSupported, codexStreamFailure, computeCoverage, computePolicyHash, computePolicyHashAt, index as consult, conventionsAwareReader, conventionsFileClause, conventionsIndex, conventionsPointer, conventionsReadOf, conventionsStep, conversationArtifact, conversationClause, coverageCounts, coverageShortfall, defaultCodexSandboxPaths, defaultReceiptStore, defuseUntrusted, describeConversation, describeUsage, diffDigest, directiveClause, directiveShown, effectiveSshFrom, ensureGrokLogin, ensureSandboxProfile, escapesRoot, evaluatePushFence, evidenceShortfall, extractDirRefs, extractGrokText, extractIncludes, extractRefs, extractStreamResult, fallbackSynthesis$1 as fallbackSynthesis, fetchCiEvidence, fetchPrConversation, findQuoteSpan, findQuoteSpans, findingTrailer, formatEvidenceShortfall, fsConventionReader, gatherConventions, gitConventionReader, gitHasCommit, gitRootEntriesAtHead, grokAllowedTools, grokLoginWarningLine, grokToolFence, hasDepSurface, hasGeneratedFirstLine, hasGeneratedHeader, hasRaisedInput, holisticCapWasLifted, homeReadDenyRules, intentClause, isCommitSha, isConventionsDoc, isDiffReviewed, isEnsembleStagedReview, isEvidenceClass, isEvidenceSeat, isGrokLoginExpiryFailure, isHolisticRecord, isImplemented, isMode, isPolicyVersion, isPreflightError, isRetryableApiStatus, isSettledApiFailure, isStrippedPath, isTestPath, isTransientApiErrorReply, isUnder, isUnsafeReadRoot, isUsageLimitFailure, isUsageLimitReply, joinStreamHeadTail, judgeConfig, keyOf, killTree, linkableUrl, listReviewers, listVoices, loadHolisticFixture, loadHolisticSeat, loadJudge, loadPostingPosture, loadReviewers, loadVoices, loadVoicesSeat, makeEscalatingKill, makeNeutralSeatCwd, makeOwnerOnlyTempDir, materializeWorktree, materializeWorktreeAsync, materializedDiffClause, meetsInlineFloor, memoryConventionReader, missingConfig, omittedLine, packetRetryAfterWorktree, parseConventionCitation, parseCritique, parseDiffFiles, parseGrokStream, parseHolisticSites, parseIdeas, parseJudge, parseLsTree, parsePushContext, parseReach, parseReviewSummaries, parseReviewers, parseSeatAdvisor, parseSeatUsage, parseSynthesis, parseTrailerIds, parseVoices, persistReview, persistedGrokStream, pickSynthesizer$1 as pickSynthesizer, planPlacement, proxyEnv, readConventionsLayout, readDepthOf, readEnsembleConfig, readOnlyWorktreeClause, readReadableSurface, readReceipt, readReview, readReviewsForRun, reapWorktree, reapWorktreeAsync, receiptIdentityMatches, receiptKeyHash, receiptPath, receiptPolicyVersion, redactUrlCredentials, remoteSlug, renderCodeReviewSeatPrompt, renderCodexSandboxProfile, renderCritiquePrompt, renderGeneratePrompt, renderHolisticPrompt, renderInlineComment, renderSummaryBody, renderSynthesisPrompt, renderVerifySandboxProfile, repoConventionsConfig, repoIdFromSlug, repoTreePath, resolveBase, resolveBin, resolveCiEvidence, resolveClaudeBin, resolveCodexBin, resolveGrokBin, resolveHolisticPlan, resolveHolisticSeat, resolveInRepo, resolveMode, resolvePolicyVersion, resolvePosture, resolveReceipt, resolveRepoId, resolveRepoLocation, resolveRepoLocationAsync, resolveReviewSandbox, resolveReviewer, resolveVoicesSeat, reviewDir, reviewMethod, rootAllowed, runBrainstormMode, runClaudeReview, runClaudeReviewVoice, runClaudeVoice, runCodexReview, runGrokReview, runHolisticLens, runReviewMode, runReviewerExec, sanitizePathSegment, scanDependencySurface, scanDiffForSecrets, scanTextForSecrets, scoreHolisticFixture, scrubRepoEnv, seatFailureMeta, setContextBudget, sha256Hex, stageReview, startEgressProxy, stripAgentInstructions, stripAgentInstructionsAsync, stripHtmlComments, summarizeCoverage, toCodexResult, trackSeatCancel, transportEnv, validateReceiptShape, verifyFixtureAnchors, verifyRaised, verifySiteAtHead, worktreeFirstLineReader, worktreeReader, wrapWithSandbox, writeCodexSandboxProfile, writeConventionsInTree, writeEvidenceManifest, writeExclusive, writeReceipt, writeTrailFile };
