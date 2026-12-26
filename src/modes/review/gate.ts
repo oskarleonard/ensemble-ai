@@ -13,7 +13,7 @@ import { isUsageLimitFailure } from './claude';
 import type { EvidenceClass } from './evidence';
 import { execGit } from './git-exec';
 import type { GitRun } from './worktree';
-import { type ClusterInfo, clusterPostable } from './gate-dedup';
+import { type ClusterInfo, clusterPostable, shareRaised } from './gate-dedup';
 import { activePremiseClusters, renderGatePrompt } from './gate-prompt';
 import {
   type Hunk,
@@ -730,6 +730,27 @@ export function carryBaseDrift(
       : r
   );
   return { base: prior.base ?? null, records: out };
+}
+
+// What makes two records the same claim across two gate runs. The id alone does not: a reseat renumbers
+// a seat's findings, so `grok#2` can be another defect afterwards, and a receipt under a claim it never
+// tested is worse than no receipt.
+const SAME_CLAIM = ['reviewer', 'file', 'line', 'title'] as const;
+
+// The settler does not run on a regate, and the regate writes every record afresh. The receipts of the
+// run's own experiments would go with them, and with a receipt the reason to hold a refuted finding or
+// to trust a confirmed one. The head is the same commit, so what was proven on it still holds: carry each
+// settlement onto the record that still makes the claim it settled.
+export function carrySettlements(
+  records: GateVerdictRecord[],
+  prior: { verdicts?: GateVerdictRecord[] } | null | undefined
+): GateVerdictRecord[] {
+  const settled = new Map((prior?.verdicts ?? []).filter((v) => v.settlement).map((v) => [v.findingId, v] as const));
+  if (settled.size === 0) return records;
+  return records.map((r) => {
+    const was = settled.get(r.findingId);
+    return was && SAME_CLAIM.every((k) => was[k] === r[k]) ? { ...r, settlement: was.settlement } : r;
+  });
 }
 
 // Rewrite the trail with updated records (the settler attaches settlements) WITHOUT losing the
@@ -1632,7 +1653,8 @@ export interface RunGateOptions {
   base?: GateBaseFacts;
   // The git runner for the drift probes (default: the real one, cwd = the worktree).
   git?: GitRun;
-  // A regate's carry-forward: the prior gate-verdicts.json (its `base` + per-finding movedOnBase).
+  // A regate's carry-forward: the prior gate-verdicts.json (its `base`, per-finding movedOnBase, and the
+  // settler's receipts).
   priorDrift?: { base?: GateBaseTrail | null; verdicts?: GateVerdictRecord[] } | null;
   expectedHeadSha: string;
   // The gate's REALIZED evidence (default 'packet'). The gate is an EVIDENCE-BEARING ACTOR, not a
@@ -1875,7 +1897,7 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
         `  · base drift: ${drift.base.ref ?? 'base'} @ ${(drift.base.tip ?? '?').slice(0, 12)} · branch point ${(drift.base.branchPoint ?? '?').slice(0, 12)} · behind by ${drift.base.behindBy ?? '?'} commit(s)${movedCount ? ` · ${movedCount} finding(s) cite a file the base already changed` : ''}`
       );
     }
-    const records = clusterPostable(drift.records);
+    const records = shareRaised(clusterPostable(carrySettlements(drift.records, opts.priorDrift)));
     const gateTrailWritten = writeGateVerdictsTrail(opts.baseDir, opts.runId, records, drift.base);
     if (!gateTrailWritten) {
       log('  · gate: gate-verdicts.json FAILED to write — dismissals not honored (trail loss is LOUD)');

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { type GateVerdictRecord, annotateBaseDrift, carryBaseDrift, rewriteGateVerdictsTrail, writeGateVerdictsTrail } from './gate';
+import { type GateVerdictRecord, annotateBaseDrift, carryBaseDrift, carrySettlements, rewriteGateVerdictsTrail, writeGateVerdictsTrail } from './gate';
 import type { GitRun } from './worktree';
 
 // Base drift (trail v12): a label, never a verdict. The branch point is computed locally
@@ -136,6 +136,31 @@ describe('carryBaseDrift — a regate reuses review-time facts', () => {
   });
 });
 
+describe('carrySettlements — a regate keeps the receipts of experiments it does not repeat', () => {
+  const settlement = { command: 'npm test', control: 'differs', findingId: 'codex#1', outcome: 'refuted', reason: 'the guard holds', receipt: 'ok 12' } as const;
+  const settled = rec({ settlement: { ...settlement } });
+
+  it('onto the record that makes the same claim, whatever its new verdict', () => {
+    const out = carrySettlements([rec({ effectiveVerdict: 'agree', reason: 'a fresh reading' }), rec({ findingId: 'codex#2' })], { verdicts: [settled] });
+    expect(out[0]).toMatchObject({ effectiveVerdict: 'agree', reason: 'a fresh reading', settlement });
+    expect(out[1].settlement).toBeUndefined();
+  });
+
+  it.each([
+    ['findingId', { findingId: 'codex#2' }],
+    ['reviewer', { reviewer: 'grok' }],
+    ['file', { file: 'src/other.ts' }],
+    ['line', { line: 41 }],
+    ['title', { title: 'another defect' }],
+  ] as [string, Partial<GateVerdictRecord>][])('not onto a record whose %s differs: a receipt on another claim is worse than none', (_field, over) => {
+    expect(carrySettlements([rec(over)], { verdicts: [settled] })[0].settlement).toBeUndefined();
+  });
+
+  it('no prior trail, or no receipt in it ⇒ the same array', () => {
+    const rows = [rec({})];
+    for (const prior of [null, undefined, {}, { verdicts: [rec({})] }]) expect(carrySettlements(rows, prior)).toBe(rows);
+  });
+});
 
 describe('rewriteGateVerdictsTrail — the settler rewrite keeps the base block', () => {
   it('a records-only rewrite still carries the base block the gate wrote', () => {

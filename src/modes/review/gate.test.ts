@@ -1316,6 +1316,23 @@ describe('raised — an item of the PR discussion already makes the point (trail
     expect(warnings).toEqual([expect.stringContaining('no prior discussion')]);
   });
 
+  it('marked on the duplicate alone, it still holds back the finding that would post', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-raised-dup-'));
+    persistGatePacket(base, 'r1', { diff: DIFF, headSha: HEAD });
+    const logs: string[] = [];
+    const reply = envelope([
+      { findingId: 'codex#1', reason: 'r', verdict: 'agree' },
+      { duplicateOf: 'codex#1', findingId: 'grok#1', raised: good, reason: 'same defect as codex#1', verdict: 'unverified' },
+    ]);
+    await runGate({
+      baseDir: base, config: CFG, conversation, expectedHeadSha: HEAD, log: (m) => void logs.push(m),
+      reviews: [review('codex', [f()]), review('grok', [f()])], run: async () => okRun(reply), runId: 'r1',
+    });
+    const trail = JSON.parse(fs.readFileSync(path.join(reviewDir(base, 'r1'), 'gate-verdicts.json'), 'utf8')) as { verdicts: { findingId: string; raised?: { ref: string } }[] };
+    expect(trail.verdicts.map((v) => [v.findingId, v.raised?.ref])).toEqual([['codex#1', 'T1'], ['grok#1', 'T1']]);
+    expect(logs.some((l) => l.includes('2 finding(s) already raised on this PR'))).toBe(true);
+  });
+
   it('runGate shows the discussion, pins it in the trail, and reports what it held back', async () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-raised-'));
     persistGatePacket(base, 'r1', { diff: DIFF, headSha: HEAD });

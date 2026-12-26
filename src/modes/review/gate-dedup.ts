@@ -153,3 +153,29 @@ export function clusterPostable(records: GateVerdictRecord[]): GateVerdictRecord
     return cluster ? { ...r, cluster } : r;
   });
 }
+
+// "Already raised on this PR" (trail v14) is a fact about the POINT, and the gate states it per finding.
+// Two seats report one defect, it marks one of the two, and when that one is the duplicate the primary
+// posts a second thread on the same point. So a duplicate's `raised` is copied onto the record that
+// speaks for it. Both kinds of duplicate count: an unverified the gate pointed at another finding
+// (`duplicateOf`), and a non-primary member of a cluster. Runs AFTER `clusterPostable`, pointers first,
+// so a member that got its `raised` through a pointer still passes it on to its primary. The quote was
+// verified on the duplicate and is copied whole. A record with its own `raised` keeps it, a dismissal
+// never carries one, and with several candidates the first in trail order wins. Same array when there
+// is nothing to copy.
+export function shareRaised(records: GateVerdictRecord[]): GateVerdictRecord[] {
+  const copy = (rows: GateVerdictRecord[], speaksFor: (r: GateVerdictRecord) => string | undefined): GateVerdictRecord[] => {
+    const offered = new Map<string, NonNullable<GateVerdictRecord['raised']>>();
+    for (const r of rows) {
+      const to = r.raised && speaksFor(r);
+      if (r.raised && to && !offered.has(to)) offered.set(to, r.raised);
+    }
+    if (offered.size === 0) return rows;
+    return rows.map((r) => {
+      const raised = offered.get(r.findingId);
+      return raised && !r.raised && r.effectiveVerdict !== 'false' ? { ...r, raised } : r;
+    });
+  };
+  const pointed = copy(records, (r) => (r.effectiveVerdict === 'unverified' ? r.duplicateOf : undefined));
+  return copy(pointed, (r) => (r.cluster && !r.cluster.primary ? r.cluster.clusterId : undefined));
+}

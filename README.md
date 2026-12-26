@@ -224,19 +224,19 @@ a verdict (`dependency-code`), and none moves a severity or the exit code.
 | `settlement.control` | whether the settler's experiment gave the same result on the base: `differs` · `same` · `none` | a missing or unknown value becomes `none` |
 
 **The PR discussion is read by the gate alone.** On the PR path the engine fetches every review thread
-(resolved and outdated too), review body and PR comment through `gh`, late in the run. No reviewer is
-shown them, because an independent read is the point of having several. The text is untrusted: HTML
-comments and image tags (a bot's badges) are removed, secrets redacted, and it is fenced and cut to a
-budget, loudly. It can do one thing, mark a finding as already raised, so the most a hostile comment can achieve is to keep a finding out of a
-staged review's inline comments, where the summary still lists it. The items land in the trail as
-`pr-conversation.json`, under the keys the records cite (`T1`, `R1`, `C1`, and `D` for the description),
-with the text the gate saw in `pr-conversation.md`. A failed fetch is one stderr line and no clause.
-`--no-pr-conversation` opts out.
+(resolved and outdated too), review body and PR comment through `gh`, late in the run. No reviewer is shown
+them, because an independent read is the point of having several. The text is untrusted: HTML comments and
+image tags (a bot's badges) are removed, secrets redacted, and it is fenced and cut to a budget, loudly. It
+can do one thing, mark a finding as already raised, so the most a hostile comment can achieve is to keep a
+finding out of a staged review's inline comments, where the summary still lists it. The items land in the
+trail as `pr-conversation.json`, under the keys the records cite (`T1`, `R1`, `C1`, and `D` for the
+description), with the text the gate saw in `pr-conversation.md`. A failed fetch is one stderr line and no
+clause. `--no-pr-conversation` opts out.
 
 **The settler runs what reading cannot decide**, in the run's worktree, and attaches the command and its
 output. It takes `execution-decidable:` and `dependency-code` findings by default, and with
 `--verify-confirmed` also the runtime bugs the gate confirmed by reading only and asked to have run. It
-settles at most five in a run: the first kind goes first, because nothing else can decide it, then the
+settles at most five in a run: the default two go first, because nothing else can decide them, then the
 confirmed ones, each group by severity; what does not fit is named in the log and the trail. Each
 experiment has a **control run** at the PR's branch point: a failure that the base shows too is not this
 change's. A package is downloaded and read at the version the lockfile pins, and never installed.
@@ -398,7 +398,9 @@ Two plumbing commands rehydrate an existing run's **trail** instead of re-runnin
   retry or **dropped** by a packet one — a packet retry ran behind no fence, and the manifest must not
   attest one it never entered.
 
-Neither re-runs the execution settler, the shadow gate, or the receipt — a healed run keeps the receipt
+Neither re-runs the execution settler, the shadow gate, or the receipt. An experiment the run already did
+is not lost: its `settlement` is carried onto the fresh record when that record still makes the same claim
+(same finding id, reviewer, file, line and title), and dropped otherwise. A healed run keeps the receipt
 its original roster earned. Exit `0` healed · `1` failed again (for `reseat`, also anything that fails
 after the seat was spawned) · `3` a pre-spawn refusal — usage, a missing trail, a healthy seat, a
 malformed or incomplete seat packet, a worktree at a different head, a persisted prompt pinned at a

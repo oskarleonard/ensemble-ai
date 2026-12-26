@@ -231,8 +231,9 @@ const REACHABILITY_CLAUSE = `
   judge that part as usual. Every other rule keeps its own conditions and comes first: a
   finding that turns on runtime behavior stays "execution-decidable:", one only a device or a
   live system can show stays "manual-test:", one this PR did not cause stays "pre-existing:"
-  under SCOPE, and a premise that contradicts a contract artifact stays "premise-conflict:". The host verifies nothing in this clause, which is why a drop
-  needs its guard cited. Holistic and product findings are not judged by this clause.`;
+  under SCOPE, and a premise that contradicts a contract artifact stays "premise-conflict:".
+  The host verifies nothing in this clause, which is why a drop needs its guard cited. Holistic
+  and product findings are not judged by this clause.`;
 
 // REACH (trail v14, reach.ts), taught ONLY on worktree evidence like the reachability check it follows:
 // that check asks whether ANYONE gets into the state and may drop a finding, this one asks WHO does

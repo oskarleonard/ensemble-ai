@@ -4322,7 +4322,8 @@ Usage:
   --no-pr-conversation  do NOT fetch the PR's discussion for that regate (see \`review --help\`)
 
 Not re-run (same as regate): the execution settler, the shadow gate, and the receipt — a healed run
-keeps the receipt its original roster earned.
+keeps the receipt its original roster earned, and each settlement whose claim is still the same
+(finding id, reviewer, file, line, title).
 Exit: 0 = seat reviewed + gate completed · 1 = seat failed again, the gate failed, or the retry
 threw AFTER the seat was spawned · 3 = a pre-spawn refusal: usage, a missing or malformed trail or
 seat artifact, an incomplete pinned packet, a healthy seat, a worktree at a different head, a
