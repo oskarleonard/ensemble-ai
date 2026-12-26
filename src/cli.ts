@@ -287,7 +287,8 @@ Options:
                         Anthropic seat runs the deciding experiment in the worktree (scratch
                         DBs/containers, the repo's own tooling; a package is downloaded and read,
                         never installed) and attaches command+output receipts, with a control run at
-                        the PR's branch point. Advisory: verdicts, posting, and the HIGH gate are unchanged.
+                        the PR's branch point. At most five per run, these two kinds first.
+                        Advisory: verdicts, posting, and the HIGH gate are unchanged.
                         The seat RUNS the PR's code — trusted-PR workflows only.
   --verify-confirmed    ALSO settle confirmed findings the gate marked "verify": "run" — runtime
                         bugs it confirmed by reading only and a short local test could decide.

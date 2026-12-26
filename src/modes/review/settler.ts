@@ -76,11 +76,12 @@ export function isDependencyCode(r: GateVerdictRecord): boolean {
   return r.premise === 'dependency-code' && r.effectiveVerdict !== 'false' && !isManualTest(r);
 }
 
-// The settle set, severity-ordered (HIGH first — if the target cap bites, the exit-relevant
-// findings settle first). Two kinds are always in it: a claim only running can decide, and a claim
-// about a package nobody has opened. Neither can be posted or dropped honestly until it is settled, so
-// neither has a cost knob. `verifyConfirmed` additionally admits the gate's verify-by-run asks. Those
-// are confirmed already, so within one severity they queue behind the two that are not.
+// The settle set, in the order it is worth running. Two kinds are always in it: a claim only running
+// can decide, and a claim about a package nobody has opened. Neither can be posted or dropped honestly
+// until it is settled, so neither has a cost knob. `verifyConfirmed` additionally admits the gate's
+// verify-by-run asks. Those are confirmed already, so they ALL queue behind the undecided ones, however
+// severe: five HIGH asks fill the target cap, and a MED nothing else can decide would never be settled.
+// Within each group HIGH goes first, so a cap that bites leaves the exit-relevant findings in.
 export function selectSettleTargets(
   records: GateVerdictRecord[],
   opts: { verifyConfirmed?: boolean } = {}
@@ -90,8 +91,8 @@ export function selectSettleTargets(
     .filter((r) => undecided(r) || (opts.verifyConfirmed === true && isVerifyRequested(r)))
     .sort(
       (a, b) =>
-        SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity) ||
-        Number(undecided(b)) - Number(undecided(a))
+        Number(undecided(b)) - Number(undecided(a)) ||
+        SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity)
     );
 }
 
@@ -405,7 +406,7 @@ export async function runSettler(opts: RunSettlerOptions): Promise<SettlerResult
   const overflow = all.slice(MAX_SETTLE_TARGETS);
   if (overflow.length > 0) {
     log(
-      `  · settler: ${all.length} finding(s) to settle exceed the cap of ${MAX_SETTLE_TARGETS} — settling the ${MAX_SETTLE_TARGETS} most severe; dropped: ${overflow.map((t) => t.findingId).join(', ')}`
+      `  · settler: ${all.length} finding(s) to settle exceed the cap of ${MAX_SETTLE_TARGETS} — settling the first ${MAX_SETTLE_TARGETS} (undecided before confirmed, then by severity); dropped: ${overflow.map((t) => t.findingId).join(', ')}`
     );
   }
   log(

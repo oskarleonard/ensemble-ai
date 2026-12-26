@@ -114,11 +114,22 @@ describe('settle-target selection — package claims and manual tests (trail v14
     expect(selectSettleTargets(records, { verifyConfirmed: true })).toEqual([]);
   });
 
-  it('within one severity an undecided finding goes before a verify ask; severity still comes first', () => {
-    const ask = (id: string, severity: GateVerdictRecord['severity']): GateVerdictRecord =>
-      rec({ effectiveVerdict: 'agree', findingId: id, reason: 'real', severity, verifyRequested: true });
+  const ask = (id: string, severity: GateVerdictRecord['severity']): GateVerdictRecord =>
+    rec({ effectiveVerdict: 'agree', findingId: id, reason: 'real', severity, verifyRequested: true });
+
+  it('every undecided finding goes before every verify ask, and severity orders each group', () => {
     const records = [ask('v#1', 'medium'), ask('v#2', 'high'), rec({ findingId: 'x#1', severity: 'medium' }), ask('v#3', 'medium'), pkg({ findingId: 'p#1', severity: 'medium' })];
-    expect(selectSettleTargets(records, { verifyConfirmed: true }).map((t) => t.findingId)).toEqual(['v#2', 'x#1', 'p#1', 'v#1', 'v#3']);
+    expect(selectSettleTargets(records, { verifyConfirmed: true }).map((t) => t.findingId)).toEqual(['x#1', 'p#1', 'v#2', 'v#1', 'v#3']);
+  });
+
+  it('a cap full of HIGH asks cannot starve the two kinds nothing else can decide', () => {
+    const records = [
+      ...Array.from({ length: MAX_SETTLE_TARGETS }, (_, i) => ask(`v#${i + 1}`, 'high')),
+      rec({ findingId: 'x#1', severity: 'low' }),
+      pkg({ findingId: 'p#1', severity: 'medium' }),
+    ];
+    const settled = selectSettleTargets(records, { verifyConfirmed: true }).slice(0, MAX_SETTLE_TARGETS);
+    expect(settled.map((t) => t.findingId)).toEqual(['p#1', 'x#1', 'v#1', 'v#2', 'v#3']);
   });
 });
 

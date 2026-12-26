@@ -235,7 +235,9 @@ with the text the gate saw in `pr-conversation.md`. A failed fetch is one stderr
 
 **The settler runs what reading cannot decide**, in the run's worktree, and attaches the command and its
 output. It takes `execution-decidable:` and `dependency-code` findings by default, and with
-`--verify-confirmed` also the runtime bugs the gate confirmed by reading only and asked to have run. Each
+`--verify-confirmed` also the runtime bugs the gate confirmed by reading only and asked to have run. It
+settles at most five in a run: the first kind goes first, because nothing else can decide it, then the
+confirmed ones, each group by severity; what does not fit is named in the log and the trail. Each
 experiment has a **control run** at the PR's branch point: a failure that the base shows too is not this
 change's. A package is downloaded and read at the version the lockfile pins, and never installed.
 
