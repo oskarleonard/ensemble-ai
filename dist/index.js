@@ -6517,10 +6517,36 @@ var HTML_COMMENT = /<!--(?:-?>|[\s\S]*?(?:-->|$))/g;
 function stripHtmlComments(s) {
   return s.replace(HTML_COMMENT, "");
 }
-var IMAGE_TAG = /(?<!`)<\/?(?:picture|source|img)(?=[\s/>])[^<>]*>/g;
+var FENCE = /^[\s>]*(?:(?:[-*+]|\d+[.)])\s+)?(`{3,}(?=[^`]*$)|~{3,})/;
+var SPAN_OR_IMAGE_TAG = /(?<![\\`])(`+)(?!`)(?:[^\n]|\n(?![ \t]*\n))*?(?<!`)\1(?!`)|<\/?(?:picture|source|img)(?=[\s/>])[^<>]*>/g;
+function stripImageTags(s) {
+  const out = [];
+  let prose = [];
+  const flush = () => {
+    if (prose.length > 0) out.push(prose.join("\n").replace(SPAN_OR_IMAGE_TAG, (m, span) => span ? m : ""));
+    prose = [];
+  };
+  let open = null;
+  for (const line of s.split("\n")) {
+    if (open === null) {
+      open = FENCE.exec(line)?.[1] ?? null;
+      if (open === null) {
+        prose.push(line);
+        continue;
+      }
+      flush();
+    } else {
+      const mark = line.replace(/^[\s>]*/, "").trimEnd();
+      if (mark.length >= open.length && mark === open[0].repeat(mark.length)) open = null;
+    }
+    out.push(line);
+  }
+  flush();
+  return out.join("\n");
+}
 var CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/g;
 function shownBody(v, max) {
-  const full = stripHtmlComments(asString(v)).replace(IMAGE_TAG, "").replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n").replace(CONTROL, " ").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const full = stripImageTags(stripHtmlComments(asString(v)).replace(/\r\n?|[\u0085\u2028\u2029]/g, "\n")).replace(CONTROL, " ").split("\n").map((l) => l.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   const hit = scanTextForSecrets(full, CI_OUTPUT_PATTERNS);
   if (hit) return { text: cut(`[redacted: ${hit.label}]`, max), words: "" };
   const shown = defangFence(full);
