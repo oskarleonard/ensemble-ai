@@ -10,7 +10,7 @@ It's the portable engine behind a cross-vendor *code review* workflow: give it a
 
 | Command | What it does | Key flags |
 | --- | --- | --- |
-| `ensemble-ai review [<pr-url>]` | Self-contained cross-vendor code review — Codex + Grok + a cold Opus as blind peers, then a Claude **gate** grounds each finding (`agree`/`partial`/`false`/`unverified`) + a synthesis. | source: `--pr <N\|url>` · `--staged` · `--working-tree` · `--diff-file <p>` · stdin (default: current branch) · `--reviewers <ids>` · `--no-claude` · gate: `--strict-high` · `--gate-dismissals` · `--gate-model`/`--gate-effort` · `--premise` · `--shadow-gate` (+ `--shadow-gate-effort`) · `--claude-model`/`--claude-effort` · `--holistic` + `--holistic-model`/`--holistic-effort` · `--no-fail-on-high` · `--no-ci-evidence` · **`--stage`** (stage a PENDING review; needs a PR **URL**) · `--post-comment` (deprecated) · `--out <dir>` |
+| `ensemble-ai review [<pr-url>]` | Self-contained cross-vendor code review — Codex + Grok + a cold Opus as blind peers, then a Claude **gate** grounds each finding (`agree`/`partial`/`false`/`unverified`) + a synthesis. | source: `--pr <N\|url>` · `--staged` · `--working-tree` · `--diff-file <p>` · stdin (default: current branch) · `--reviewers <ids>` · `--no-claude` · gate: `--strict-high` · `--gate-dismissals` · `--gate-model`/`--gate-effort` · `--premise` · `--shadow-gate` (+ `--shadow-gate-effort`) · `--claude-model`/`--claude-effort` · `--holistic` + `--holistic-model`/`--holistic-effort` · `--no-fail-on-high` · `--no-ci-evidence` · `--no-pr-conversation` · `--verify-confirmed` · `--no-settle` · **`--stage`** (stage a PENDING review; needs a PR **URL**) · `--post-comment` (deprecated) · `--out <dir>` |
 | `ensemble-ai security [<pr-url>]` | `review` under a security-auditor lens + a local dependency-surface flag; findings tagged by class. | identical to `review` (same sources, gate flags, `--stage`) |
 | `ensemble-ai brainstorm "<topic>"` | Cross-vendor ideation: each voice generates → critiques the others → one synthesizes a ranked, deduped recommendation. | `--file <p>` · `--voices <ids>` · `--synthesizer <id>` · `--timeout <s>` · `--json` |
 | `ensemble-ai consult "<q>"` (alias `ask`) | Cross-vendor Q&A: each voice answers independently → one synthesizes AGREE (confident) vs DIVERGE (look closer) + a bottom line; `--debate` then argues each split with evidence and an independent judge rules. | `--file <p>` · `--critique` · `--debate` · `--debate-rounds <n>` · `--judge <id>` · `--voices <ids>` · `--synthesizer <id>` · `--json` |
@@ -207,6 +207,38 @@ refused — was printed verbatim in a *green* job whose validation step downgrad
 - Caps: 10 annotated checks × 25 annotations, ~14k chars structurally, 16k in the packet budget.
 - The rendered body also lands in the trail as `ci-evidence.md`.
 
+### The checks behind a verdict — what the gate settles so you do not have to
+
+A confirmed finding can still be wrong to post: the PR already says it, it rests on a guess about a
+package, it hits nobody, or nobody ran it. The gate answers those questions as **data** on each record of
+`gate-verdicts.json` (trail schema **v14**). Every field is optional. The gate claims, the host verifies,
+and a field that fails its check is dropped with a warning while the verdict stands. Only one of them moves
+a verdict (`dependency-code`), and none moves a severity or the exit code.
+
+| Field | What it says | What the host does with it |
+| --- | --- | --- |
+| `raised` | a thread, a review, a comment or the PR description already makes this point | looks the gate's quote up in that item, then takes the link, the author, `resolved`, `outdated` and `authorReplied` from the API |
+| `reach` | `who` hits a confirmed bug and through which path, with `size`: `all` · `some` · `rare` · `unshown` (worktree evidence only) | checks the shape, caps the text; advisory |
+| `premise: "dependency-code"` | the defect depends on what a third-party package's own code does, and the gate did not open that code | turns an `agree` into `unverified` (`downgradeReason: "dependency-code"`), and always sends the finding to the settler |
+| reason `manual-test: <step>` | an `unverified` only a physical device, a live third party or a deployed environment can decide | never sends it to the settler; the reason is the step for a person to do |
+| `settlement.control` | whether the settler's experiment gave the same result on the base: `differs` · `same` · `none` | a missing or unknown value becomes `none` |
+
+**The PR discussion is read by the gate alone.** On the PR path the engine fetches every review thread
+(resolved and outdated too), review body and PR comment through `gh`, late in the run. No reviewer is
+shown them, because an independent read is the point of having several. The text is untrusted: HTML
+comments are removed, secrets redacted, and it is fenced and cut to a budget, loudly. It can do one thing,
+mark a finding as already raised, so the most a hostile comment can achieve is to keep a finding out of a
+staged review's inline comments, where the summary still lists it. The items land in the trail as
+`pr-conversation.json`, under the keys the records cite (`T1`, `R1`, `C1`, and `D` for the description),
+with the text the gate saw in `pr-conversation.md`. A failed fetch is one stderr line and no clause.
+`--no-pr-conversation` opts out.
+
+**The settler runs what reading cannot decide**, in the run's worktree, and attaches the command and its
+output. It takes `execution-decidable:` and `dependency-code` findings by default, and with
+`--verify-confirmed` also the runtime bugs the gate confirmed by reading only and asked to have run. Each
+experiment has a **control run** at the PR's branch point: a failure that the base shows too is not this
+change's. A package is downloaded and read at the version the lockfile pins, and never installed.
+
 ### Reviewing someone else's PR — `--stage`
 
 `--post-comment` publishes a comment **immediately** under your account. On a foreign pull request
@@ -236,12 +268,14 @@ authority is absolute, and nothing appears under your name without your click �
 | Tier | Where | Why |
 | --- | --- | --- |
 | Verified bug | inline comment on its line | the main event |
+| A doc, comment, diagram or changelog the change makes **false** (`class: "docs"`) | inline, like a bug | it misleads the next reader; a doc that is only missing stays a quality finding |
+| A verified finding somebody **already raised** on this PR | one **collapsed** "Already raised on this PR" section, with the link | a second thread on a point the author has read is noise |
 | Quality finding (structural simplification) | a **collapsed** `<details>` section of the summary | the author reads or ignores it in one gesture; their AI assistant consumes all of it |
 | Gate-verified small replacement | inline ` ```suggestion ` block, **hard-capped at 3** | one-click apply is a gift, not a nag |
 | A verified finding with no in-diff anchor, or one citing a **deleted** line | the summary body | dropping a verified bug is never the conservative choice — and GitHub rejects a RIGHT-side comment on a line that only exists on the left, which would fail the whole staged review |
 
 **No model runs in the posting path.** The gate — which already read the diff — assigns each finding
-its `class` (`bug` / `quality`) and may attach a `suggestion`, both validated by the host under the
+its `class` (`bug` / `docs` / `quality`) and may attach a `suggestion`, both validated by the host under the
 same no-new-entity rule the edit-ops obey: a replacement may introduce no identifier, path, or
 number absent from the reviewer's body or its cited hunk. The posting step then reads the stored
 `postableBody` and wraps it. Reviewer text is untrusted, so two markup vectors are neutralized on
@@ -279,6 +313,7 @@ thin consumer never parses prose:
  "stagedReviewUrl":"https://github.com/o/r/pull/7#pullrequestreview-123"}
 ```
 
+`counts.raised` is present only when a verified finding was already raised on the PR.
 On a staging failure the object carries `"error"` and `"stagedReviewUrl": null`. **Staging never
 changes the exit code** the review already earned (`2` > `1` > `4` > `0`) — it is a side effect of a
 completed review, never part of the gate contract, exactly like `--post-comment`.
@@ -307,8 +342,8 @@ It is a **fence, not a dispatcher**: it never reroutes for you and never pushes 
   The moment Munin passes a **repo location** it is *requesting* worktree evidence and must check
   realized-vs-intended on the receipt (`isDiffReviewed` reports `evidence-degraded` and names the
   seat). New `gate-verdicts.json` fields are additive — dashboard validation must keep scoping by
-  `meta.kind`. The trail schema is now **v3** (`postableClass`, `postableSuggestion`, `resolved`
-  added beside the v2 postable fields); a reader that ignores unknown keys is unaffected.
+  `meta.kind`. The trail schema is now **v14**, and every version since v2 only added
+  fields; a reader that ignores unknown keys is unaffected.
 ### The holistic lens — one seat that reads the whole project
 `--holistic` (**default off**) adds an Anthropic seat (default **`opus @ high`** — a single MED-capped seat needs less than the producer bar; pin it per fire with `--holistic-model`/`--holistic-effort`, or per machine under a `holistic` key in `voices.json`) that reviews the change *against the tree it lands in*: a helper that **reinvents** one already living elsewhere in the project (usually in a file the diff never touches), a **convention** the diff drifts from, a design that collapses to something **simpler**. It is a seat in the registry — switched by the consumer's review-depth policy — not a parallel pipeline. Its findings flow through the same gate → edit-ops → dedup → posting machinery as everyone else's, and the gate stays a judge: it never generates findings of its own.
 Because a wrong *"use the existing util X"* is the most credibility-burning comment a robot can leave on someone else's PR, the lens is fenced by mechanism rather than by instruction:
@@ -329,8 +364,8 @@ Two plumbing commands rehydrate an existing run's **trail** instead of re-runnin
   on disk. Re-spawns ONE gate seat over the persisted reviews + pinned packet and rewrites
   `gate-verdicts.json` + `claude-synthesis.json` in place. No reviewer re-runs. The `<pr-url>` also
   earns the gate the PR's title + body — the author's stated intent the review's gate judged with (the
-  trail does not pin it; a product finding's "does this PR claim it" rests on it); without a URL the
-  regate says loudly that it runs WITHOUT the stated intent. `--only-seat <id>` (e.g. `product`) re-gates ONE
+  trail does not pin it; a product finding's "does this PR claim it" rests on it) — and the PR's
+  discussion as it is now (`--no-pr-conversation` opts out here too). `--only-seat <id>` (e.g. `product`) re-gates ONE
   seat's findings: the gate runs over that seat's persisted review alone and its records replace that
   seat's in the trail — every other seat's verdict (posted ones included), the base block and the
   synthesis prose stay; a seat the trail does not hold is refused.
@@ -338,8 +373,9 @@ Two plumbing commands rehydrate an existing run's **trail** instead of re-runnin
   core seat died (incident 2026-09-02b: a vendor CLI's self-update broke its sandbox twice in a day)
   while every other seat and the gate completed. Re-runs JUST that seat against the run's own
   `prompt.<seat>.md` — byte-identical to what every seat saw, with the worktree preamble re-issued for
-  the freshly re-materialized head — then regates the union, with the same stated intent the `<pr-url>`
-  earns `regate` (directive parity — the URL is read for it with or without `--repo`). A preamble written by **another engine
+  the freshly re-materialized head — then regates the union, with the same stated intent and discussion
+  the `<pr-url>` earns `regate` (the URL is read for them with or without `--repo`); without a URL it says
+  loudly that it runs WITHOUT the stated intent. A preamble written by **another engine
   version** (the suffix's prose changed after the run was persisted — a reworded header line or
   read-only clause is still refused) is **re-rendered, not refused**: the pinned packet before its
   header is what stays byte-identical, and the `reseats[]` entry says so with

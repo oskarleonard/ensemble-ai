@@ -296,6 +296,26 @@ describe('checkReparse — the re-run branch when the producer prompt is pinned'
   });
 });
 
+describe('runReparseSeat — the PR inputs of the regate', () => {
+  const conversation = { author: 'alice', items: [{ by: 'bob', key: 'C1', kind: 'comment' as const, text: 'The retry has no upper bound.', url: null }], omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null };
+  it.each([
+    ['a re-read', {}],
+    ['a re-run', { raw: UNREADABLE_RAW }],
+  ])('%s forwards the description and the discussion; omitted ⇒ absent', async (_name, seed) => {
+    const regates: RegateOptions[] = [];
+    for (const over of [{ conversation, directive: 'Add the retry' }, {}]) {
+      const { base, dir, runId } = seedRun(seed);
+      if ('raw' in seed) pinPrompt(dir);
+      await runReparseSeat({
+        baseDir: base, gateConfig: GATE_CFG, regate: async (o) => (regates.push(o), REGATE_OK), run: async () => okRun(GOOD_RAW), runId, seat: 'claude', seatConfig: SEAT_CFG, ...over,
+      });
+    }
+    expect(regates[0]).toMatchObject({ conversation, directive: 'Add the retry' });
+    expect(regates[1]).not.toHaveProperty('conversation');
+    expect(regates[1]).not.toHaveProperty('directive');
+  });
+});
+
 describe('runReparseSeat — the re-run: the seat is re-spawned from its pinned prompt, then the union regated', () => {
   it('re-runs a single-part seat, persists the new reply, stamps rerun: true, regates once', async () => {
     const { base, dir, runId } = seedRun({ raw: UNREADABLE_RAW });

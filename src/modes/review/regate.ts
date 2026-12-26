@@ -8,6 +8,7 @@ import { runClaudeReviewVoice } from './claude';
 import { type GateBaseTrail, type GateVerdictRecord, runGate, writeGateVerdictsTrail } from './gate';
 import { readGatePacketHeadSha } from './gate-hunks';
 import { worktreeReader, conventionsAwareReader } from './holistic-gate';
+import type { PrConversation } from './pr-conversation';
 import { readTrailJson } from './trail-io';
 import {
   GATE_WORKTREE_TIMEOUT_MS,
@@ -45,6 +46,10 @@ export interface RegateOptions {
   // stated intent the review's gate had (a product finding's "does this PR claim it" rests on it).
   // Absent ⇒ no stated-intent clause, the pre-parity regate.
   directive?: string;
+  // The PR's discussion, fetched again by the CLI for the same reason: a re-judged run must not post
+  // what the review's gate knew was already raised. It is today's discussion, which is the one that
+  // counts, since only what is on the PR now can be repeated there. Absent ⇒ no clause.
+  conversation?: PrConversation;
   // Re-gate ONE seat's findings only (`--only-seat product`): the gate runs over that seat's
   // persisted review alone, and its records REPLACE that seat's in the prior gate-verdicts.json —
   // every other seat's verdict (posted ones included) and the base block stay as they were, and the
@@ -148,6 +153,7 @@ export async function runRegate(opts: RegateOptions): Promise<RegateResult> {
   const gate = await runGate({
     baseDir: opts.baseDir,
     config: opts.gateConfig,
+    ...(opts.conversation ? { conversation: opts.conversation } : {}),
     ...(opts.directive ? { directive: opts.directive } : {}),
     expectedHeadSha: headSha,
     ...(priorDrift?.base ? { priorDrift } : {}),

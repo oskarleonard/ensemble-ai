@@ -206,6 +206,16 @@ describe('runRegate — heal a dead gate from the persisted trail, no reviewer r
     expect(bare[0]).not.toContain("## The author's stated intent");
   });
 
+  it('shows the gate the PR discussion it is handed, and pins it in the trail under the keys the records cite', async () => {
+    const { base, runId } = seedRun();
+    const conversation = { author: 'alice', items: [{ by: 'bob', key: 'C1', kind: 'comment' as const, text: 'The retry has no upper bound.', url: null }], omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null };
+    const seen: string[] = [];
+    await runRegate({ baseDir: base, conversation, gateConfig: CFG, run: async (p) => (seen.push(p), okRun(GATE)), runId });
+    expect(seen[0]).toContain('The retry has no upper bound.');
+    const artifact = JSON.parse(fs.readFileSync(path.join(reviewDir(base, runId), 'pr-conversation.json'), 'utf8')) as { items: unknown[] };
+    expect(artifact.items).toEqual(conversation.items);
+  });
+
   it('a gate that times out AGAIN stays fail-closed and reports ok:false', async () => {
     const { base, runId } = seedRun();
     const res = await runRegate({

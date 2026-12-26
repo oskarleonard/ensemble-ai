@@ -622,6 +622,17 @@ describe('runReseat — re-run the dead seat on the pinned packet, then regate t
     expect(captured[1].directive).toBeUndefined(); // omitted ⇒ the pre-parity regate
   });
 
+  it('forwards the PR discussion into the regate over the union; omitted ⇒ absent', async () => {
+    const captured: RegateOptions[] = [];
+    const regate = async (o: RegateOptions): Promise<RegateResult> => { captured.push(o); return REGATE_OK; };
+    const conversation = { author: 'alice', items: [{ by: 'bob', key: 'C1', kind: 'comment' as const, text: 'The retry has no upper bound.', url: null }], omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null };
+    for (const over of [{ conversation }, {}]) {
+      const { base, runId } = seedRun();
+      await runReseat({ adapter: adapterOk, baseDir: base, gateConfig: GATE_CFG, regate, reviewer: GROK, runId, seat: 'grok', ...over });
+    }
+    expect(captured.map((o) => o.conversation)).toEqual([conversation, undefined]);
+  });
+
   it('refuses a worktree checked out at a DIFFERENT head than the pinned packet', async () => {
     const { base, runId } = seedRun();
     let spawns = 0;

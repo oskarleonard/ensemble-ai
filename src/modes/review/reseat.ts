@@ -13,6 +13,7 @@ import { type ChunkSeatRun, mergeChunkSeatRuns } from './chunk-merge';
 import { CHUNKS_TRAIL_FILE, type ChunksTrail, renderCoverageOverview } from './chunks';
 import { verdictCounts } from './gate';
 import { readGatePacketHeadSha } from './gate-hunks';
+import type { PrConversation } from './pr-conversation';
 import { readTrailJson } from './trail-io';
 import {
   readConventionPathsFromTrail,
@@ -378,6 +379,8 @@ export interface ReseatOptions {
   // union judges with the same stated intent the review's gate had — directive parity, as `regate`
   // has it. Absent ⇒ the pre-parity regate.
   directive?: string;
+  // The PR's discussion, fetched again beside it — `regate`'s input, for the same reason.
+  conversation?: PrConversation;
   gateConfig: ResolvedVoiceConfig;
   // Injected for tests — the gate seat spawn runRegate uses.
   gateRun?: RegateOptions['run'];
@@ -849,6 +852,7 @@ async function reseatUnderLock(opts: ReseatOptions, pre: ReseatReady): Promise<R
   const gate = await (opts.regate ?? runRegate)({
     baseDir,
     conventionPaths: opts.conventionPaths ?? readConventionPathsFromTrail(baseDir, runId),
+    ...(opts.conversation ? { conversation: opts.conversation } : {}),
     ...(opts.directive ? { directive: opts.directive } : {}),
     gateConfig: opts.gateConfig,
     log,
