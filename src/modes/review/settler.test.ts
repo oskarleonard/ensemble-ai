@@ -11,13 +11,16 @@ import { GATE_TRAIL_SCHEMA_VERSION, type GateVerdictRecord, type GateVerdictsTra
 import {
   attachSettlements,
   completeSettlements,
+  isDependencyCode,
   isExecutionDecidable,
+  isManualTest,
   MAX_SETTLE_TARGETS,
   parseSettlements,
   renderSettlements,
   renderSettlerPrompt,
   runSettler,
   selectSettleTargets,
+  SETTLE_REASON_CAP,
   SETTLE_RECEIPT_CAP,
   SETTLER_TIMEOUT_MS,
 } from './settler';
@@ -85,6 +88,74 @@ describe('settle-target selection — the gate tag is the contract', () => {
   });
 });
 
+describe('settle-target selection — package claims and manual tests (trail v14)', () => {
+  const pkg = (over: Partial<GateVerdictRecord> = {}): GateVerdictRecord => rec({ premise: 'dependency-code', reason: 'pkg-a requires pkg-b', ...over });
+
+  it('a dependency-code record is always a target, with no knob: unverified, partial, and the agree the host failed closed', () => {
+    const records = [
+      pkg({ downgradeReason: 'dependency-code', findingId: 'a#1', rawVerdict: 'agree' }),
+      pkg({ effectiveVerdict: 'partial', findingId: 'b#1' }),
+      pkg({ findingId: 'c#1' }),
+      pkg({ effectiveVerdict: 'false', findingId: 'd#1' }), // dismissed: nothing left to settle
+      rec({ findingId: 'e#1', premise: 'external-testimony', reason: 'a repo comment says so' }), // the other premise: nothing local can run it
+    ];
+    expect(records.map(isDependencyCode)).toEqual([true, true, true, false, false]);
+    expect(selectSettleTargets(records).map((t) => t.findingId)).toEqual(['a#1', 'b#1', 'c#1']);
+  });
+
+  it('a manual-test claim is NEVER a target, even with the package flag on it', () => {
+    const records = [
+      rec({ findingId: 'a#1', reason: 'manual-test: rotate the phone on the pay screen and look for a second request' }),
+      pkg({ findingId: 'b#1', reason: '  Manual-Test: open the deployed page and look for the banner' }),
+    ];
+    expect(records.map(isManualTest)).toEqual([true, true]);
+    expect(isManualTest(rec({ effectiveVerdict: 'agree', reason: 'manual-test: x' }))).toBe(false);
+    expect(isManualTest(rec({ reason: 'needs a manual-test: x' }))).toBe(false);
+    expect(selectSettleTargets(records, { verifyConfirmed: true })).toEqual([]);
+  });
+
+  it('within one severity an undecided finding goes before a verify ask; severity still comes first', () => {
+    const ask = (id: string, severity: GateVerdictRecord['severity']): GateVerdictRecord =>
+      rec({ effectiveVerdict: 'agree', findingId: id, reason: 'real', severity, verifyRequested: true });
+    const records = [ask('v#1', 'medium'), ask('v#2', 'high'), rec({ findingId: 'x#1', severity: 'medium' }), ask('v#3', 'medium'), pkg({ findingId: 'p#1', severity: 'medium' })];
+    expect(selectSettleTargets(records, { verifyConfirmed: true }).map((t) => t.findingId)).toEqual(['v#2', 'x#1', 'p#1', 'v#1', 'v#3']);
+  });
+});
+
+describe('the settler prompt — the control run and package claims (trail v14)', () => {
+  const at = { headSha: 'HEAD1', worktree: '/tmp/run-1/head' };
+
+  it('points the control run at the branch point, in a scratch tree beside the head one', () => {
+    const prompt = renderSettlerPrompt([rec()], { ...at, baseSha: 'BASE1' });
+    expect(prompt).toContain('git worktree add --detach /tmp/run-1/control-base BASE1');
+    expect(prompt).toContain('git show BASE1:<path>');
+    expect(prompt).toContain('git checkout HEAD1 -- <path>');
+    expect(prompt).toContain('differs|same|none');
+    expect(prompt).toContain('"base:"');
+  });
+
+  it('says no control is possible when the branch point is unknown, instead of letting the seat pick one', () => {
+    for (const baseSha of [null, undefined]) {
+      const prompt = renderSettlerPrompt([rec()], { ...at, baseSha });
+      expect(prompt).toContain('NOT possible this time');
+      expect(prompt).not.toContain('git worktree add');
+    }
+  });
+
+  it('teaches reading a package without running it, and only when a target needs it', () => {
+    const prompt = renderSettlerPrompt([rec(), rec({ findingId: 'grok#2', premise: 'dependency-code', reason: 'needs pkg-b' })], at);
+    expect(prompt).toContain('npm pack <name>@<version> --ignore-scripts');
+    expect(prompt).toContain("NEVER run a package's install scripts");
+    expect(prompt).toContain('from the LOCKFILE');
+    expect(prompt.match(/settle by reading the package \(PACKAGE CLAIMS above\)/g)).toHaveLength(1);
+    expect(renderSettlerPrompt([rec()], at)).not.toContain('PACKAGE CLAIMS');
+  });
+
+  it('a device-only experiment is answered with the manual-test prefix', () => {
+    expect(renderSettlerPrompt([rec()], at)).toContain('start the reason with "manual-test:"');
+  });
+});
+
 describe('the settler prompt — experiments with receipts, never verdicts by prose', () => {
   const prompt = renderSettlerPrompt([rec()], {
     bodyById: new Map([['codex#1', 'the cast predicate calls enum_out, which is STABLE']]),
@@ -120,12 +191,12 @@ describe('parseSettlements — host-owned validation, mirroring the gate envelop
 
   it('parses a valid settlement and caps its fields', () => {
     const { settlements, warnings } = parseSettlements(
-      block([{ command: 'docker run pg16', findingId: 'codex#1', outcome: 'confirmed', reason: 'failed as claimed', receipt: 'x'.repeat(SETTLE_RECEIPT_CAP + 100) }]),
+      block([{ command: 'docker run pg16', control: 'differs', findingId: 'codex#1', outcome: 'confirmed', reason: 'failed as claimed', receipt: 'x'.repeat(SETTLE_RECEIPT_CAP + 100) }]),
       known
     );
     expect(warnings).toEqual([]);
     expect(settlements).toHaveLength(1);
-    expect(settlements[0].outcome).toBe('confirmed');
+    expect(settlements[0]).toMatchObject({ control: 'differs', outcome: 'confirmed', reason: 'failed as claimed' });
     expect(settlements[0].receipt.length).toBeLessThanOrEqual(SETTLE_RECEIPT_CAP);
     expect(settlements[0].receipt.endsWith('…')).toBe(true);
   });
@@ -134,7 +205,7 @@ describe('parseSettlements — host-owned validation, mirroring the gate envelop
     const { settlements, warnings } = parseSettlements(
       block([
         { command: 'a', findingId: 'ghost#9', outcome: 'confirmed', reason: 'r', receipt: 'x' },
-        { command: 'b', findingId: 'codex#1', outcome: 'refuted', reason: 'first', receipt: 'x' },
+        { command: 'b', control: 'none', findingId: 'codex#1', outcome: 'refuted', reason: 'first', receipt: 'x' },
         { command: 'c', findingId: 'codex#1', outcome: 'confirmed', reason: 'second', receipt: 'x' },
         { command: 'd', findingId: 'grok#1', outcome: 'settled-ish', reason: 'r', receipt: 'x' },
       ]),
@@ -142,6 +213,28 @@ describe('parseSettlements — host-owned validation, mirroring the gate envelop
     );
     expect(settlements.map((s) => `${s.findingId}:${s.outcome}`)).toEqual(['codex#1:refuted']);
     expect(warnings).toHaveLength(3);
+  });
+
+  it('normalises the control: missing or unknown is none, said in the reason and in a warning', () => {
+    const one = (over: Record<string, unknown>, opts?: { baseKnown?: boolean }) => {
+      const r = parseSettlements(block([{ command: 'c', findingId: 'codex#1', outcome: 'confirmed', reason: 'it failed', receipt: 'x', ...over }]), known, opts);
+      return { ...r.settlements[0], warned: r.warnings.length };
+    };
+    for (const control of ['differs', 'same', 'none']) expect(one({ control })).toMatchObject({ control, reason: 'it failed', warned: 0 });
+    for (const control of [undefined, 'maybe', null, 3])
+      expect(one({ control })).toMatchObject({ control: 'none', reason: 'it failed [no control result reported]', warned: 1 });
+    // A comparison with a base nobody could name is not a fact.
+    expect(one({ control: 'same' }, { baseKnown: false })).toMatchObject({ control: 'none', reason: 'it failed [no control: the base was unknown]', warned: 1 });
+    expect(one({ control: 'none' }, { baseKnown: false })).toMatchObject({ control: 'none', reason: 'it failed', warned: 0 });
+    // The note never pushes the reason past its cap.
+    expect(one({ reason: 'r'.repeat(900) }).reason.length).toBeLessThanOrEqual(SETTLE_REASON_CAP);
+  });
+
+  it('an inconclusive keeps its reason as sent, so a manual-test step still starts with its prefix', () => {
+    const reason = 'manual-test: rotate the phone on the pay screen and look for a second request';
+    const { settlements, warnings } = parseSettlements(block([{ command: '', findingId: 'codex#1', outcome: 'inconclusive', reason, receipt: '' }]), known);
+    expect(settlements).toEqual([{ command: '', control: 'none', findingId: 'codex#1', outcome: 'inconclusive', reason, receipt: '' }]);
+    expect(warnings).toEqual([]);
   });
 
   it('a reply with no settlements block is a warned empty set, never a throw', () => {
@@ -157,7 +250,7 @@ describe('completeSettlements + attachSettlements — every target accounted for
       { command: 'c', findingId: 'codex#1', outcome: 'confirmed', reason: 'r', receipt: 'out' },
     ], 'settler returned no settlement for this finding');
     expect(done).toHaveLength(2);
-    expect(done[1]).toMatchObject({ findingId: 'grok#1', outcome: 'inconclusive' });
+    expect(done[1]).toMatchObject({ control: 'none', findingId: 'grok#1', outcome: 'inconclusive' });
   });
 
   it('attaches onto matching records only; untouched records keep object identity', () => {
@@ -214,6 +307,24 @@ describe('runSettler — the stage end-to-end (injected runner)', () => {
     const trail = JSON.parse(fs.readFileSync(path.join(dir, 'gate-verdicts.json'), 'utf8')) as GateVerdictsTrail;
     expect(trail.schemaVersion).toBe(GATE_TRAIL_SCHEMA_VERSION);
     expect(trail.verdicts.find((v) => v.findingId === 'codex#1')?.settlement?.receipt).toContain('IMMUTABLE');
+  });
+
+  it('hands the branch point to the prompt and keeps the control on the record; without one it is none', async () => {
+    const reply = '```json\n' + JSON.stringify({ settlements: [{ command: 'npm test', control: 'same', findingId: 'codex#1', outcome: 'confirmed', reason: 'fails on both', receipt: 'head: 1 failed\nbase: 1 failed' }] }) + '\n```';
+    const prompts: string[] = [];
+    const go = (runId: string, baseSha: string | null) =>
+      runSettler({
+        baseDir: tmp(), baseSha, config: CFG, headSha: 'H', records: [rec()], runId, worktree: '/tmp/run-1/head',
+        run: async (prompt) => {
+          prompts.push(prompt);
+          return { ok: true, raw: reply, stderrTail: '', timedOut: false };
+        },
+      });
+    const withBase = await go('c1', 'BASE1');
+    expect(prompts[0]).toContain('BASE1');
+    expect(withBase.records[0]).toMatchObject({ effectiveVerdict: 'unverified', settlement: { control: 'same', outcome: 'confirmed' } });
+    const without = await go('c2', null);
+    expect(without.records[0].settlement).toMatchObject({ control: 'none', outcome: 'confirmed' });
   });
 
   it('a failed seat yields honest inconclusive settlements, never silence', async () => {
@@ -278,13 +389,13 @@ describe('renderSettlements — receipts on stdout, authority contract stated in
   it('renders each settlement with its command + receipt lines and the counts', () => {
     const out = renderSettlements(
       [
-        { command: 'docker run --rm postgres:16 …', findingId: 'codex#1', outcome: 'confirmed', reason: 'failed as claimed', receipt: 'pq: functions in index predicate must be marked IMMUTABLE' },
+        { command: 'docker run --rm postgres:16 …', control: 'same', findingId: 'codex#1', outcome: 'confirmed', reason: 'failed as claimed', receipt: 'pq: functions in index predicate must be marked IMMUTABLE' },
         { command: '', findingId: 'grok#1', outcome: 'inconclusive', reason: 'no decisive experiment', receipt: '' },
       ],
       (s) => s
     ).join('\n');
     expect(out).toContain('settled by RUNNING them');
-    expect(out).toContain('[confirmed] codex#1');
+    expect(out).toContain('[confirmed] codex#1 · control: same — failed as claimed');
     expect(out).toContain('$ docker run --rm postgres:16');
     expect(out).toContain('IMMUTABLE');
     expect(out).toContain('1 confirmed · 0 refuted · 1 inconclusive');
