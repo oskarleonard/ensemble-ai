@@ -25,8 +25,11 @@ export type PostableStatus = 'postable' | 'escalated' | 'not-postable';
 // WHERE a finding is allowed to land on a foreign PR (spec §6, the posting posture). The gate
 // assigns it — the posting path never runs a model, it reads this. `bug` is the DEFAULT for a
 // missing/unrecognized class: a grounded finding the gate forgot to label belongs where the
-// author will see it (inline), not hidden in a collapsed section.
-export const POSTABLE_CLASSES = ['bug', 'quality'] as const;
+// author will see it (inline), not hidden in a collapsed section. `docs` (trail v14) is a doc, comment,
+// diagram or changelog the diff makes FALSE, or adds wrong: a defect in what the repo says rather than
+// in what it does, placed exactly like a bug. It has its own name because a host may hold `quality`
+// back on a colleague's PR, and a sentence the change made untrue must not go with it.
+export const POSTABLE_CLASSES = ['bug', 'docs', 'quality'] as const;
 export type PostableClass = (typeof POSTABLE_CLASSES)[number];
 
 // A gate-verified small replacement, postable as a GitHub ```suggestion``` block anchored at the

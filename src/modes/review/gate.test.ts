@@ -29,6 +29,7 @@ import {
   writeGateVerdictsTrail,
 } from './gate';
 import { parsePacketHunks, persistGatePacket } from './gate-hunks';
+import type { PrConversation } from './pr-conversation';
 import type { VoiceReview } from './synthesis';
 
 const CFG: ResolvedVoiceConfig = { cmd: 'claude', effort: 'default', id: 'claude', model: 'default', vendor: 'anthropic' };
@@ -311,8 +312,8 @@ describe('reconcileGateVerdicts — postable text (A+)', () => {
     expect(u).toMatchObject({ effectiveVerdict: 'unverified', postableBody: null, postableStatus: 'not-postable' });
   });
 
-  it('the durable trail schema is bumped to v13 (product docRef/docVerified; base drift was v12, scope v11, verifiedKernel v10, premise v9, duplicateOf/duplicates v8, verifyRequested v7, settlement v6, postable/placement/anchorSide/tldr v2–v5)', () => {
-    expect(GATE_TRAIL_SCHEMA_VERSION).toBe(13);
+  it('the durable trail schema is bumped to v14 (raised/reach/docs/dependency-code/control; product docRef/docVerified was v13, base drift v12, scope v11, verifiedKernel v10, premise v9, duplicateOf/duplicates v8, verifyRequested v7, settlement v6, postable/placement/anchorSide/tldr v2–v5)', () => {
+    expect(GATE_TRAIL_SCHEMA_VERSION).toBe(14);
   });
 
   describe('duplicateOf → threaded duplicate echoes (trail v8)', () => {
@@ -1228,6 +1229,164 @@ describe('premise provenance — external-testimony (trail v9)', () => {
     ])));
     expect(records[0].effectiveVerdict).toBe('false');
     expect(records[0].premise).toBeUndefined();
+  });
+});
+
+// ── A package's own code — the dependency-code flag (trail v14) ─────────────────────────
+describe('premise provenance — dependency-code (trail v14)', () => {
+  const one = (over: Record<string, unknown>) =>
+    reconcileGateVerdicts([gf()], parseGateEnvelope(envelope([{ findingId: 'codex#1', premise: 'dependency-code', reason: 'pkg-a requires pkg-b', ...over }]))).records[0];
+
+  it('fail-closes an "agree": confirmed on code the gate says it did not open', () => {
+    expect(one({ verdict: 'agree' })).toMatchObject({
+      downgradeReason: 'dependency-code', effectiveVerdict: 'unverified', postableStatus: 'not-postable', premise: 'dependency-code', rawVerdict: 'agree',
+      reason: 'pkg-a requires pkg-b',
+    });
+    expect(one({ reason: '', verdict: 'agree' }).reason).toContain("what a third-party package's code does");
+  });
+
+  it('is advisory on partial and unverified, and absent from a grounded dismissal', () => {
+    expect(one({ verdict: 'partial' })).toMatchObject({ downgradeReason: null, effectiveVerdict: 'partial', premise: 'dependency-code' });
+    expect(one({ verdict: 'unverified' })).toMatchObject({ downgradeReason: null, effectiveVerdict: 'unverified', premise: 'dependency-code' });
+    const dismissed = one({ citation: ANCHOR, verdict: 'false' });
+    expect(dismissed.effectiveVerdict).toBe('false');
+    expect(dismissed.premise).toBeUndefined();
+  });
+
+  it('a HIGH it downgrades still gates: the fail-close never clears an exit', () => {
+    const records = [one({ verdict: 'agree' })];
+    expect(resolveHighGate(records, true, true).dismissedHighIds).toEqual([]);
+  });
+});
+
+// ── Already raised on the PR (trail v14) ────────────────────────────────────────────────
+describe('raised — an item of the PR discussion already makes the point (trail v14)', () => {
+  const conversation: PrConversation = {
+    author: 'alice',
+    items: [
+      {
+        authorReplied: true, by: 'bob', commentId: 77, key: 'T1', kind: 'thread', line: 3, outdated: false, path: 'src/x.ts', resolved: false,
+        text: 'bob: The length read crashes on an empty value.\n\nalice: Will fix.', url: 'https://github.com/octo/widgets/pull/7#discussion_r77',
+      },
+    ],
+    omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'T1 …', url: 'https://github.com/octo/widgets/pull/7',
+  };
+  const good = { quote: 'length read crashes on an empty value', ref: 'T1' };
+  const gate = (entry: Record<string, unknown>, opts: Parameters<typeof reconcileGateVerdicts>[2] = { raised: { conversation } }) => {
+    const { records, warnings } = reconcileGateVerdicts([gf()], parseGateEnvelope(envelope([{ findingId: 'codex#1', reason: 'r', ...entry }])), opts);
+    return { record: records[0], warnings };
+  };
+
+  it('records the item with the host facts, and moves nothing else on the record', () => {
+    const { record, warnings } = gate({ raised: good, verdict: 'agree' });
+    expect(record.raised).toEqual({
+      authorReplied: true, by: 'bob', commentId: 77, kind: 'thread', outdated: false, quote: good.quote, ref: 'T1', resolved: false,
+      url: 'https://github.com/octo/widgets/pull/7#discussion_r77',
+    });
+    expect(warnings).toEqual([]);
+    const { raised: _raised, ...rest } = record;
+    expect(rest).toEqual(gate({ verdict: 'agree' }).record);
+  });
+
+  it.each([
+    ['an unknown ref', { ...good, ref: 'T9' }, 'not an item'],
+    ['a quote that is not there', { ...good, quote: 'the query has no index' }, 'not in T1 as shown'],
+    ['a short quote', { ...good, quote: 'crashes' }, 'under 12 characters'],
+    ['a description nobody showed the gate', { ...good, ref: 'D' }, 'was not shown'],
+  ])('drops %s with a warning and keeps the verdict', (_name, raised, why) => {
+    const { record, warnings } = gate({ raised, verdict: 'agree' });
+    expect(record).toMatchObject({ effectiveVerdict: 'agree', postableStatus: 'postable' });
+    expect(record.raised).toBeUndefined();
+    expect(warnings).toEqual([expect.stringContaining(why)]);
+  });
+
+  it('rides partial, unverified and a host-downgraded agree, and never a dismissal', () => {
+    expect(gate({ raised: good, verdict: 'unverified' }).record.raised?.ref).toBe('T1');
+    expect(gate({ premise: 'dependency-code', raised: good, verdict: 'agree' }).record).toMatchObject({ effectiveVerdict: 'unverified', raised: { ref: 'T1' } });
+    const dismissed = gate({ citation: ANCHOR, raised: good, verdict: 'false' });
+    expect(dismissed.record.effectiveVerdict).toBe('false');
+    expect(dismissed.record.raised).toBeUndefined();
+    expect(dismissed.warnings).toEqual([expect.stringContaining('"false" verdict carries none')]);
+  });
+
+  it('a gate that was shown no discussion cannot mark anything', () => {
+    const { record, warnings } = gate({ raised: good, verdict: 'agree' }, {});
+    expect(record.raised).toBeUndefined();
+    expect(warnings).toEqual([expect.stringContaining('no prior discussion')]);
+  });
+
+  it('runGate shows the discussion, pins it in the trail, and reports what it held back', async () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-raised-'));
+    persistGatePacket(base, 'r1', { diff: DIFF, headSha: HEAD });
+    const prompts: string[] = [];
+    const logs: string[] = [];
+    const run: GateRunner = async (p) => {
+      prompts.push(p);
+      return okRun(envelope([{ findingId: 'codex#1', raised: good, reason: 'r', verdict: 'agree' }]));
+    };
+    const common = { baseDir: base, config: CFG, expectedHeadSha: HEAD, log: (m: string) => void logs.push(m), reviews: [review('codex', [f()])], run };
+    const res = await runGate({ ...common, conversation, runId: 'r1' });
+    expect(res.verdicts[0].raised?.ref).toBe('T1');
+    expect(prompts[0]).toContain('Prior discussion on this pull request');
+    expect(logs.some((l) => l.includes('1 finding(s) already raised on this PR'))).toBe(true);
+    const dir = reviewDir(base, 'r1');
+    expect(JSON.parse(fs.readFileSync(path.join(dir, 'pr-conversation.json'), 'utf8'))).toMatchObject({
+      items: [{ commentId: 77, key: 'T1' }], pr: 7, repo: 'octo/widgets', runId: 'r1', schemaVersion: 1,
+    });
+    expect(fs.readFileSync(path.join(dir, 'pr-conversation.md'), 'utf8')).toBe(conversation.text);
+    const trail = JSON.parse(fs.readFileSync(path.join(dir, 'gate-verdicts.json'), 'utf8'));
+    expect(trail).toMatchObject({ schemaVersion: 14, verdicts: [{ raised: { kind: 'thread', ref: 'T1' } }] });
+    expect(renderGateVerdicts(res.verdicts, { scrub, trailWritten: true }).join('\n')).toContain('already raised: T1 (thread by bob · unresolved · the author answered)');
+
+    // No conversation ⇒ no clause and no artifact.
+    persistGatePacket(base, 'r2', { diff: DIFF, headSha: HEAD });
+    await runGate({ ...common, runId: 'r2' });
+    expect(prompts[1]).not.toContain('Prior discussion');
+    expect(fs.existsSync(path.join(reviewDir(base, 'r2'), 'pr-conversation.json'))).toBe(false);
+  });
+});
+
+// ── Reach (trail v14) ───────────────────────────────────────────────────────────────────
+describe('reach — who hits a confirmed bug (trail v14)', () => {
+  const reach = { evidence: 'src/x.ts:3', size: 'some', who: 'A user who opens the page with no value.' };
+  const gate = (entry: Record<string, unknown>, gateEvidence: 'packet' | 'worktree' = 'worktree') => {
+    const { records, warnings } = reconcileGateVerdicts([gf()], parseGateEnvelope(envelope([{ findingId: 'codex#1', reach, reason: 'r', ...entry }])), { gateEvidence });
+    return { record: records[0], warnings };
+  };
+
+  it('is stored on an agree and a partial of class bug, the default class included', () => {
+    expect(gate({ verdict: 'agree' }).record).toMatchObject({ postableClass: 'bug', reach });
+    expect(gate({ class: 'bug', verdict: 'partial' }).record.reach).toEqual(reach);
+  });
+
+  it('is advisory: verdict, severity and postable text are those of the same finding without it', () => {
+    const { reach: _reach, ...rest } = gate({ reach: { ...reach, size: 'unshown' }, verdict: 'agree' }).record;
+    expect(rest).toEqual(gate({ reach: undefined, verdict: 'agree' }).record);
+  });
+
+  it.each([
+    ['an invalid size', { reach: { ...reach, size: 'huge' }, verdict: 'agree' }, 'needs "who"'],
+    ['a class that is not bug', { class: 'docs', verdict: 'agree' }, 'class "bug" only'],
+    ['an unverified', { verdict: 'unverified' }, 'agree or partial'],
+  ])('is dropped with a warning on %s', (_name, entry, why) => {
+    const { record, warnings } = gate(entry);
+    expect(record.reach).toBeUndefined();
+    expect(warnings).toEqual([expect.stringContaining(why)]);
+  });
+
+  it('is dropped on packet evidence, where the gate cannot follow a caller', () => {
+    const { record, warnings } = gate({ verdict: 'agree' }, 'packet');
+    expect(record.effectiveVerdict).toBe('agree');
+    expect(record.reach).toBeUndefined();
+    expect(warnings).toEqual([expect.stringContaining('packet-fed gate')]);
+  });
+});
+
+describe('class docs (trail v14)', () => {
+  it('parses beside bug and quality; an unknown class still defaults to bug', () => {
+    const cls = (c: unknown) =>
+      reconcileGateVerdicts([gf()], parseGateEnvelope(envelope([{ class: c, findingId: 'codex#1', reason: 'r', verdict: 'agree' }]))).records[0].postableClass;
+    expect(['docs', 'quality', 'bug', 'style'].map(cls)).toEqual(['docs', 'quality', 'bug', 'bug']);
   });
 });
 

@@ -4,15 +4,17 @@ import { scrubControl } from '../../core/sanitize';
 import type { GateVerdictRecord } from './gate';
 import { containsFenceLine, type PostableSuggestion } from './gate-postable';
 import { meetsInlineFloor, type PostingPosture } from './posting-config';
+import { linkableUrl } from './pr-conversation';
 
 // THE FOREIGN POSTING POSTURE — placement, not deletion (spec §6). PURE: every decision here is a
 // function of the gate's stored records + the consumer's posture. NO model runs in the posting
 // path; the text posted is the gate's own `postableBody`, and this module only decides WHERE it
 // lands and wraps it.
 //
-//   • verified bugs        → INLINE comments (the main event)
+//   • verified bugs        → INLINE comments (the main event); a doc the diff made false goes with them
 //   • quality findings     → a COLLAPSED section of the summary body, never inline prose
 //   • gate-verified small replacements → inline ```suggestion``` blocks, HARD-CAPPED (posture)
+//   • already raised here  → listed once in the summary with a link, never a second thread
 //   • zero bugs            → still a staged review: the friendly summary body, zero inline
 //
 // One review, one voice: findings are grouped by ISSUE (the dedup machinery already elected one
@@ -134,6 +136,8 @@ export interface PlacedFinding {
 export interface StageCounts {
   inline: number;
   quality: number;
+  // Verified findings somebody already raised on this PR (trail v14). Absent when there are none.
+  raised?: number;
   reviewersRun: number;
   suggestions: number;
   // Postable findings with no usable line anchor (or a cite outside the reviewed diff) — they
@@ -145,6 +149,8 @@ export interface StagePlan {
   counts: StageCounts;
   inline: PlacedFinding[];
   quality: GateVerdictRecord[];
+  // Verified findings the PR's own discussion already carries: linked in the summary, never placed.
+  raised: GateVerdictRecord[];
   unanchored: GateVerdictRecord[];
 }
 
@@ -184,10 +190,16 @@ export function planPlacement(
   records: GateVerdictRecord[],
   opts: { posture: PostingPosture; reviewersRun: number }
 ): StagePlan {
-  const postable = records
+  const verified = records
     .filter((r) => r.postableStatus === 'postable' && r.postableBody)
     .filter((r) => !r.cluster || r.cluster.primary)
     .sort(bySeverityThenId);
+  // ALREADY RAISED (trail v14) leaves the pool first, before a suggestion slot is handed out: a second
+  // thread on a point the author has read is noise, however good the fix. It is listed, not dropped,
+  // because the link is only as good as the gate's judgment that the two are one point, and the
+  // reader of the staged review can see when they are not.
+  const raised = verified.filter((r) => r.raised);
+  const postable = verified.filter((r) => !r.raised);
 
   // Suggestions first: they are the scarcest slot (HARD CAP), so they are allocated by severity
   // across ALL postable findings — a `quality` finding with a verified one-click fix outranks a
@@ -219,8 +231,8 @@ export function planPlacement(
       quality.push(r);
       continue;
     }
-    // A verified bug: inline when it is anchorable AND clears the consumer's severity floor.
-    // Otherwise it still posts — in the summary — because dropping a verified bug is never the
+    // A verified bug, or a doc this diff made false (`docs`, placed like a bug): inline when it is
+    // anchorable AND clears the consumer's severity floor. Otherwise it still posts — in the summary — because dropping a verified bug is never the
     // conservative choice.
     if (anchorable(r) && meetsInlineFloor(effectiveSeverity(r), opts.posture.inlineSeverityFloor)) {
       inline.push({ record: r, suggestion: null });
@@ -233,12 +245,14 @@ export function planPlacement(
     counts: {
       inline: inline.length,
       quality: quality.length,
+      ...(raised.length > 0 ? { raised: raised.length } : {}),
       reviewersRun: opts.reviewersRun,
       suggestions: suggestionOf.size,
       unanchored: unanchored.length,
     },
     inline,
     quality,
+    raised,
     unanchored,
   };
 }
@@ -300,6 +314,34 @@ function collapsed(summary: string, records: GateVerdictRecord[], reviewersRun: 
   return out;
 }
 
+// The findings somebody already raised, in one collapsed section: which finding, and where the point
+// already is. No body and no TLDR, since the thread says it. The author is a code span, never an
+// `@name`, so listing a point does not ping the person who made it.
+function alreadyRaised(records: GateVerdictRecord[]): string[] {
+  if (records.length === 0) return [];
+  const out = ['', '<details>', `<summary>Already raised on this PR (${records.length})</summary>`, ''];
+  for (const r of records) {
+    const p = r.raised;
+    if (!p) continue;
+    const file = codeSpan(r.file);
+    const where = r.line ? `\`${file}:${r.line}\`` : `\`${file || '(no file)'}\``;
+    const what = { comment: 'PR comment', description: 'PR description', review: 'review', thread: 'review thread' }[p.kind] ?? 'comment';
+    // Re-checked here for the reason every other field is: the record may come off a trail file.
+    const url = linkableUrl(p.url);
+    const facts = [
+      p.by ? `by \`${codeSpan(p.by)}\`` : '',
+      p.kind === 'thread' ? (p.resolved ? 'resolved' : 'unresolved') : '',
+      p.kind === 'thread' && p.authorReplied ? 'the author answered' : '',
+    ].filter(Boolean);
+    out.push(
+      `- **[${effectiveSeverity(r)}]** ${titleText(r.title)} — ${where} — ${url ? `[${what}](${url})` : what}${facts.length > 0 ? ` (${facts.join(', ')})` : ''}`,
+      findingTrailer(r)
+    );
+  }
+  out.push('', '</details>');
+  return out;
+}
+
 export interface SummaryBodyInput {
   // The run's realized per-seat evidence, one line. A staged review whose seats fell back to the
   // diff-only packet SAYS so in its own footer (spec §8) — the author reading it must never have to
@@ -317,7 +359,10 @@ export interface SummaryBodyInput {
 export function renderSummaryBody(input: SummaryBodyInput): string {
   const { headSha, plan, reviewerIds } = input;
   const { counts } = plan;
-  const bugs = counts.inline - counts.suggestions;
+  // An inline `docs` finding is not a bug, so it is counted on its own line, and only when there is
+  // one: a review without any reads byte-identically to before the class existed.
+  const docs = plan.inline.filter((p) => !p.suggestion && p.record.postableClass === 'docs').length;
+  const bugs = counts.inline - counts.suggestions - docs;
   const out: string[] = [
     '## 🔭 ensemble-ai — cross-vendor review',
     STAGE_MARKER,
@@ -325,15 +370,19 @@ export function renderSummaryBody(input: SummaryBodyInput): string {
     `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(', ')}.`,
     '',
     `- **${bugs}** verified bug(s) commented inline`,
+    ...(docs > 0 ? [`- **${docs}** wrong doc(s) or comment(s), commented inline`] : []),
     `- **${counts.suggestions}** one-click suggestion(s)`,
     `- **${counts.quality}** structural simplification(s)`,
     `- **${counts.unanchored}** further verified finding(s) without a line anchor`,
   ];
   if (counts.inline === 0 && counts.quality === 0 && counts.unanchored === 0) {
-    out.push('', 'No verified bugs. Every reviewer finding was either refuted by the gate or could not be grounded in the diff, so nothing is commented inline.');
+    // With an already-raised finding below, "no verified bugs" would be false.
+    if (plan.raised.length > 0) out.push('', 'Nothing new to comment inline: every verified finding is already raised on this PR.');
+    else out.push('', 'No verified bugs. Every reviewer finding was either refuted by the gate or could not be grounded in the diff, so nothing is commented inline.');
   }
   out.push(...collapsed(`${counts.quality} structural simplification opportunit${counts.quality === 1 ? 'y' : 'ies'} (verified)`, plan.quality, counts.reviewersRun));
   out.push(...collapsed(`${counts.unanchored} further verified finding(s)`, plan.unanchored, counts.reviewersRun));
+  out.push(...alreadyRaised(plan.raised));
   const evidence = input.evidenceNote ? ` ${defuseUntrusted(input.evidenceNote)}.` : '';
   out.push(
     '',

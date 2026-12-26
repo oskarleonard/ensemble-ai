@@ -6,6 +6,7 @@ import { type GateFinding, prepareGateFindings } from './gate';
 import { LINE_WINDOW } from './gate-dedup';
 import { premiseClusters, renderGatePrompt } from './gate-prompt';
 import { parsePacketHunks } from './gate-hunks';
+import type { PrConversation } from './pr-conversation';
 import { indexProductDocs } from './product-docs';
 import { PRODUCT_DOCS } from './product-fixture';
 import { checkProductFinding, type ProductGateDeps } from './product-gate';
@@ -308,6 +309,83 @@ describe('renderGatePrompt — premise provenance doctrine + the external-testim
   it('teaches the contract-artifact conflict check ONLY on worktree evidence', () => {
     expect(renderGatePrompt(findings, injections, 'worktree')).toContain('premise-conflict:');
     expect(renderGatePrompt(findings, injections, 'packet')).not.toContain('premise-conflict');
+  });
+});
+
+// THE SELF-CHECKS (trail v14): what the gate is asked so that nobody has to re-check a finding by hand
+// before posting it. The rules about runtime, packages and devices are weighing rules, so every gate gets
+// them; reach needs a tree to follow a caller in; `raised` needs a discussion to cite.
+describe('renderGatePrompt — the self-checks', () => {
+  const { findings, injections } = prepareGateFindings([review('codex', [f({ title: 'a finding' })])], parsePacketHunks(DIFF));
+  const flat = (evidence: 'packet' | 'worktree', opts: Parameters<typeof renderGatePrompt>[3] = {}): string =>
+    renderGatePrompt(findings, injections, evidence, opts).replace(/\s+/g, ' ');
+
+  it('verify-by-run is asked for runtime bugs of any severity, no longer kept for HIGH', () => {
+    const prompt = flat('packet');
+    expect(prompt).toContain('the defect is RUNTIME behavior (a loop, a race, an ordering, a state transition, a request count, a render)');
+    expect(prompt).toContain('Any severity qualifies');
+    expect(prompt).not.toContain('Reserve it for HIGH');
+  });
+
+  it('a device-only claim gets its own prefix, apart from what a script could decide', () => {
+    const prompt = flat('packet');
+    expect(prompt).toContain('"manual-test: <the step to do and what to look for, one sentence>"');
+    expect(prompt).toContain('If a test, a script or a scratch database could decide it, it is "execution-decidable:", never this');
+  });
+
+  it('a manifest is testimony about a package: the flag and its ceiling are taught', () => {
+    const prompt = flat('packet');
+    expect(prompt).toContain('"premise": "dependency-code"');
+    expect(prompt).toContain('A manifest range, a `peerDependencies` entry or a lockfile line is testimony ABOUT the package');
+  });
+
+  it('class docs is a doc made false, and a missing doc stays quality', () => {
+    const prompt = flat('packet');
+    expect(prompt).toContain('"docs" = a doc, comment, diagram or changelog in this repo that the diff makes FALSE');
+    expect(prompt).toContain('also a MISSING doc or doc style');
+  });
+
+  it('reach is taught ONLY on worktree evidence', () => {
+    expect(flat('worktree')).toContain('"reach" (worktree evidence');
+    expect(flat('worktree')).toContain('the "tldr" also names who hits it');
+    expect(flat('packet')).not.toContain('"reach"');
+  });
+
+  describe('the prior discussion', () => {
+    const talk = (over: Partial<PrConversation> = {}): PrConversation => ({
+      author: 'alice',
+      items: [{ by: 'bob', key: 'C1', kind: 'comment', text: 'The retry has no upper bound.', url: null }],
+      omitted: [], pr: 7, repoSlug: 'octo/widgets', text: 'C1 · PR comment · by bob\n    The retry has no upper bound.', url: null, ...over,
+    });
+
+    it('absent, or with nothing in it to cite ⇒ byte-identical', () => {
+      for (const evidence of ['packet', 'worktree'] as const) {
+        const today = renderGatePrompt(findings, injections, evidence);
+        expect(today).not.toContain('"raised"');
+        expect(today).not.toContain('Prior discussion');
+        expect(renderGatePrompt(findings, injections, evidence, { raised: { conversation: talk({ items: [], text: '' }) } })).toBe(today);
+      }
+    });
+
+    it('sits between the stated intent and the findings, fenced, and teaches the raised key', () => {
+      const prompt = renderGatePrompt(findings, injections, 'worktree', { directive: 'Add the retry', raised: { conversation: talk(), directive: 'Add the retry' } });
+      const at = (s: string): number => prompt.indexOf(s);
+      expect(at('Add the retry')).toBeLessThan(at('<<<PR DISCUSSION'));
+      expect(at('The retry has no upper bound.')).toBeLessThan(at('<<<END PR DISCUSSION>>>'));
+      expect(at('<<<END PR DISCUSSION>>>')).toBeLessThan(at('## The findings + their cited hunks'));
+      expect(prompt).toContain('- "raised" (optional, on any verdict EXCEPT "false")');
+      const said = prompt.replace(/\s+/g, ' ');
+      expect(said).toContain('does not make a finding "false"');
+      expect(said).toContain('The same file, the same topic or a nearby question is NOT the same point');
+    });
+
+    it('a PR with no comments still offers the description as D', () => {
+      const prompt = renderGatePrompt(findings, injections, 'packet', {
+        directive: 'Add the retry', raised: { conversation: talk({ items: [], text: '' }), directive: 'Add the retry' },
+      });
+      expect(prompt).toContain('Key D is the PR description');
+      expect(prompt).toContain('(nobody has commented on this PR yet)');
+    });
   });
 });
 
