@@ -401,10 +401,17 @@ unless the PR claims to close it.)_
 
 ${body}`;
 }
+// The directive's own words as `directiveClause` shows them (the cut note is the host's, not the
+// author's). The gate may quote the description as prior discussion (pr-conversation.ts, key `D`),
+// and the host checks that quote against exactly what was shown.
+export function directiveShown(directive: string, budget = DIRECTIVE_CLAUSE_BUDGET): string {
+  return directive.trim().slice(0, budget);
+}
 export function directiveClause(directive: string, budget = DIRECTIVE_CLAUSE_BUDGET): string {
   const text = directive.trim();
   if (!text) return '';
-  const body = text.length > budget ? `${text.slice(0, budget)}\n… [cut at ${budget} chars of ${text.length}]` : text;
+  const shown = directiveShown(directive, budget);
+  const body = text.length > budget ? `${shown}\n… [cut at ${budget} chars of ${text.length}]` : shown;
   return `
 
 ## The author's stated intent (PR title + description)
