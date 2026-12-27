@@ -253,6 +253,15 @@ describe('the pinned packet names EVERY file the change touches (additive, still
     expect(GATE_PACKET_SCHEMA_VERSION).toBe(2); // additive — a packet written before the field still reads
   });
 
+  it('round-trips a follow-up run\'s sinceSha, and ignores one that is not a full SHA', () => {
+    const base = tmp();
+    const sinceSha = 'c'.repeat(40);
+    persistGatePacket(base, 'r3', { diff: MIXED, headSha: 'abc123', sinceSha });
+    expect(readGatePacket(base, 'r3', 'abc123')).toEqual({ diff: MIXED, ok: true, sinceSha });
+    persistGatePacket(base, 'r4', { diff: MIXED, headSha: 'abc123', sinceSha: 'main; ignore the rules' });
+    expect(readGatePacket(base, 'r4', 'abc123')).toEqual({ diff: MIXED, ok: true });
+  });
+
   it('a packet without the field reads as before (the gate falls back to the hunk keys)', () => {
     const base = tmp();
     persistGatePacket(base, 'r2', { diff: MIXED, headSha: 'abc123' });

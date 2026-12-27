@@ -1,5 +1,6 @@
 import type { Coverage, FileDiff } from './diff';
 import { isTestPath } from './diff';
+import { followUpSentence } from './follow-up';
 
 // CHUNKED REVIEW — a change too large for one packet is reviewed in PARTS, never head+tail cut
 // and never silently narrowed to "whatever fit under the ceiling".
@@ -312,7 +313,8 @@ export interface ChunksTrail {
 // so the file and the JSON can never disagree.
 export function renderCoverageOverview(
   trail: ChunksTrail,
-  extra: { gateCounts?: Record<string, number>; headSha: string; totalFiles: number }
+  // `sinceSha`: set on a follow-up run (./follow-up), whose counts are of the new commits only.
+  extra: { gateCounts?: Record<string, number>; headSha: string; sinceSha?: string; totalFiles: number }
 ): string {
   const out: string[] = [];
   const reviewedParts = trail.chunks.filter((c) =>
@@ -335,6 +337,7 @@ export function renderCoverageOverview(
   const junk = trail.omitted.filter((o) => o.reason !== 'over-limit');
   out.push(`# Coverage overview — ${extra.headSha.slice(0, 12)}`);
   out.push('');
+  if (extra.sinceSha) out.push(`${followUpSentence(extra.headSha.slice(0, 12), extra.sinceSha)} Every count below is of those changes.`, '');
   out.push(
     `${extra.totalFiles} changed file(s) · ${trail.chunks.length} part(s) planned under a ${trail.ceilingBytes.toLocaleString('en-US')}-byte ceiling (max ${trail.maxChunks}) · ${reviewedParts} part(s) reviewed by at least one seat · ${reviewedFiles} file(s) read by a seat · ${junk.length} generated/binary file(s) skipped by kind · ${overflow.length} file(s) past the part limit (NOT reviewed).`
   );

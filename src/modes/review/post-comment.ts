@@ -12,6 +12,7 @@ import { evidenceRef, SEVERITY_LABEL, SEVERITY_ORDER } from '../../core/findings
 import { scrubControl } from '../../core/sanitize';
 import type { StoredReview } from '../../core/types';
 
+import { followUpSentence, hostDemotionLabel, sha7 } from './follow-up';
 import type { GateVerdict, GateVerdictRecord } from './gate';
 import { verdictCounts } from './gate';
 import { classifySecurityFinding, type ReviewProfile, stripSecurityTag } from './profile';
@@ -73,6 +74,8 @@ export interface RenderCommentInput {
   receipt: CommentReceipt;
   repoId: string | null;
   reviews: StoredReview[];
+  // The follow-up run's earlier head (./follow-up). The title and the first line then say so.
+  sinceSha?: string;
   trailDir: string;
 }
 
@@ -195,7 +198,7 @@ function gateSection(records: GateVerdictRecord[], trailWritten: boolean): strin
     const reason = r.reason ? ` — ${md(r.reason)}` : '';
     const movedNote = r.scope?.movedOnBase === true ? 'already changed on the base branch — a rebase picks it up' : '';
     const dg = r.downgradeReason
-      ? `  _(host: ${md(r.downgradeReason)}${movedNote ? `; ${movedNote}` : ''})_`
+      ? `  _(host: ${md(hostDemotionLabel(r))}${movedNote ? `; ${movedNote}` : ''})_`
       : movedNote
         ? `  _(${movedNote})_`
         : '';
@@ -218,7 +221,12 @@ export function renderReviewComment(input: RenderCommentInput): string {
   const { profile, claudeLayer, reviews, receipt } = input;
   const kind = profile === 'security' ? 'security' : 'review';
   const out: string[] = [];
-  out.push(`## 🔭 ensemble-ai ${kind} — cross-vendor review`);
+  if (input.sinceSha) {
+    out.push(`## 🔭 ensemble-ai ${kind} — cross-vendor follow-up review of the changes since \`${sha7(input.sinceSha)}\`, not the whole pull request`);
+    out.push('', followUpSentence(code(input.headSha), input.sinceSha));
+  } else {
+    out.push(`## 🔭 ensemble-ai ${kind} — cross-vendor review`);
+  }
   out.push('');
   out.push(`\`${code(input.headline)}\``);
   out.push('');

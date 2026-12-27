@@ -1,9 +1,18 @@
-import { a as ReviewerConfig, R as ReviewerId, T as TerminalState, S as StoredReview, b as SeatDiagnostics, c as ReviewFinding, d as Severity, p as parseSeatAdvisor, D as DocRef, e as ReviewPacket } from './types-k7pj9rp-.js';
-export { A as ADVISOR_MODEL_RE, f as ADVISOR_OFF, C as CONFIDENCES, g as CORE_REVIEWER_IDS, h as Confidence, i as CoreReviewerId, j as DOC_CLAIM_CLASSES, k as DocClaimClass, E as Evidence, M as ManifestEntry, P as PacketSection, l as REVIEWER_IDS, m as SEVERITIES, n as TERMINAL_STATES, o as enabledReviewerIds, q as isCoreReviewerId, r as isReviewerId, s as isSeatAdvisor, t as parseReviewerIds, u as parseSeatWindow, v as severityAtLeast, w as titleCase } from './types-k7pj9rp-.js';
-import { R as ReviewProfile } from './contracts-eWpEjzad.js';
-export { C as CI_EVIDENCE_SECTION_TITLE, D as DIFF_SECTION_TITLE, a as DIFF_USEFUL_FLOOR, F as FINDINGS_INSTRUCTIONS, P as PACKET_BUDGETS, b as PacketInput, c as ParsedReview, d as REVIEW_PROFILES, S as SCOPE_SECTION_TITLE, e as SECURITY_CLASSES, f as SECURITY_OBJECTIVE, g as SEVERITY_LABEL, h as SEVERITY_ORDER, i as SecurityClass, T as TRUNCATION_MARKER_RE, j as assembleCodePacket, k as classifySecurityFinding, l as escapeRawNewlinesInStrings, m as evidenceRef, n as extractJsonBlock, o as isReviewProfile, p as oneOf, q as parseDocRef, r as parseFindings, s as renderReviewPrompt, t as repairBrackets, u as reviewerVisibleDiff, v as section, w as securityClassLabel, x as segmentsWithoutTruncationSplices, y as stripSecurityTag, z as stripTrailingCommas } from './contracts-eWpEjzad.js';
+import { a as ReviewerConfig, S as SeatDiagnostics, b as ReviewFinding, c as Severity, p as parseSeatAdvisor, D as DocRef, R as ReviewerId, T as TerminalState, d as StoredReview, e as ReviewPacket } from './types-Cw7nakAX.js';
+export { A as ADVISOR_MODEL_RE, f as ADVISOR_OFF, C as CONFIDENCES, g as CORE_REVIEWER_IDS, h as Confidence, i as CoreReviewerId, j as DOC_CLAIM_CLASSES, k as DocClaimClass, E as Evidence, M as ManifestEntry, P as PacketSection, l as REVIEWER_IDS, m as SEVERITIES, n as TERMINAL_STATES, o as enabledReviewerIds, q as isCoreReviewerId, r as isReviewerId, s as isSeatAdvisor, t as parseReviewerIds, u as parseSeatWindow, v as severityAtLeast, w as titleCase } from './types-Cw7nakAX.js';
+import { R as ReviewProfile } from './contracts-Dz5m45tV.js';
+export { C as CI_EVIDENCE_SECTION_TITLE, D as DIFF_SECTION_TITLE, a as DIFF_USEFUL_FLOOR, F as FINDINGS_INSTRUCTIONS, P as PACKET_BUDGETS, b as PacketInput, c as ParsedReview, d as REVIEW_PROFILES, S as SCOPE_SECTION_TITLE, e as SECURITY_CLASSES, f as SECURITY_OBJECTIVE, g as SEVERITY_LABEL, h as SEVERITY_ORDER, i as SecurityClass, T as TRUNCATION_MARKER_RE, j as assembleCodePacket, k as classifySecurityFinding, l as escapeRawNewlinesInStrings, m as evidenceRef, n as extractJsonBlock, o as isReviewProfile, p as oneOf, q as parseDocRef, r as parseFindings, s as renderReviewPrompt, t as repairBrackets, u as reviewerVisibleDiff, v as section, w as securityClassLabel, x as segmentsWithoutTruncationSplices, y as stripSecurityTag, z as stripTrailingCommas } from './contracts-Dz5m45tV.js';
 import { V as VoiceId, a as VoiceConfig, R as ResolvedVoiceConfig, I as Idea, S as SynthesisResult, b as VoiceGenerateResult, B as BrainstormResult, c as VoiceCritiqueResult$1, C as Critique, d as RawIdea, e as RankedIdea, f as CritiqueStance } from './types-BaX_ftLL.js';
 export { g as CRITIQUE_STANCES, h as VOICE_IDS, i as isVoiceId, p as parseVoiceIds } from './types-BaX_ftLL.js';
+
+interface Hunk {
+    body: string[];
+    header: string;
+    newCount: number;
+    newStart: number;
+    oldCount: number;
+    oldStart: number;
+}
 
 type GitRun = (args: string[], opts?: {
     cwd?: string;
@@ -58,6 +67,7 @@ declare function materializedDiffClause(args: {
     diff: string;
     headSha: string;
     scope?: string;
+    sinceSha?: string;
 }): string;
 declare function conventionsFileClause(file: string): string;
 declare const DIRECTIVE_CLAUSE_BUDGET = 4000;
@@ -421,146 +431,6 @@ interface AcquireDiffOpts {
 }
 declare function acquireDiff(opts: AcquireDiffOpts): AcquiredDiff;
 
-interface ReceiptCoverage {
-    includedFiles: number;
-    omitted: {
-        kind: string;
-        path: string;
-        reason: string;
-    }[];
-    omittedFiles: number;
-    totalFiles: number;
-}
-interface PeerReviewerRecord {
-    id: string;
-    state: TerminalState;
-    vendor: string;
-}
-interface DiffReviewReceipt {
-    baseRef: string | null;
-    baseSha: string | null;
-    completed: ReviewerId[];
-    coverage: ReceiptCoverage;
-    peerReviewers?: PeerReviewerRecord[];
-    gateDisposition?: GateDispositionSummary;
-    diffDigest: string;
-    diffMode: DiffMode;
-    headSha: string;
-    intendedEvidence?: EvidenceMap;
-    policyHash: string;
-    policyVersion?: number;
-    realizedEvidence?: EvidenceMap;
-    repo: string | null;
-    companions?: string[];
-    reviewerPolicy: ReviewerId[];
-    runId: string;
-    sandboxProfiles?: SandboxProfileMap;
-    vendors: string[];
-}
-interface CoveragePolicy {
-    ceilingBytes: number;
-}
-declare function computePolicyHash(args: {
-    coveragePolicy: CoveragePolicy;
-    diffMode: DiffMode;
-    reviewerPolicy: ReviewerId[];
-}): string;
-interface ReceiptKey {
-    baseSha: string | null;
-    diffDigest: string;
-    headSha: string;
-    policyHash: string;
-    repo: string | null;
-}
-declare function receiptKeyHash(key: ReceiptKey): string;
-declare function defaultReceiptStore(): string;
-declare function receiptPath(storeDir: string, key: ReceiptKey): string;
-declare function keyOf(receipt: DiffReviewReceipt): ReceiptKey;
-declare function receiptIdentityMatches(receipt: DiffReviewReceipt, key: ReceiptKey): boolean;
-declare function writeReceipt(storeDir: string, receipt: DiffReviewReceipt): string;
-declare function validateReceiptShape(value: unknown): DiffReviewReceipt;
-declare function readReceipt(storeDir: string, key: ReceiptKey): DiffReviewReceipt | null;
-declare function coverageShortfall(coverage: ReceiptCoverage): string[];
-declare function summarizeCoverage(coverage: Coverage): ReceiptCoverage;
-interface BuildReceiptResult {
-    error?: string;
-    ok: boolean;
-    receipt?: DiffReviewReceipt;
-}
-declare function buildDiffReceipt(args: {
-    baseRef: string | null;
-    baseSha: string | null;
-    coverage: Coverage;
-    coveragePolicy: CoveragePolicy;
-    diffDigest: string;
-    diffMode: DiffMode;
-    diffTruncated: boolean;
-    headSha: string;
-    intendedEvidence?: EvidenceMap;
-    realizedEvidence?: EvidenceMap;
-    repo: string | null;
-    required: ReviewerId[];
-    reviews: StoredReview[];
-    runId: string;
-    sandboxProfiles?: SandboxProfileMap;
-}): BuildReceiptResult;
-type DiffReviewReason = 'reviewed' | 'no-receipt' | 'stale' | 'incomplete-policy' | 'incomplete-coverage' | 'evidence-degraded' | 'artifact-missing';
-interface DiffReviewState {
-    evidenceGaps?: ReturnType<typeof evidenceShortfall>;
-    reason: DiffReviewReason;
-    receipt: DiffReviewReceipt | null;
-    reviewed: boolean;
-}
-declare function resolveReceipt(readReceipt: (key: ReceiptKey) => DiffReviewReceipt | null, key: ReceiptKey, legacyKey?: ReceiptKey): DiffReviewReceipt | null;
-declare function isDiffReviewed(live: {
-    acceptDegraded?: boolean;
-    coverage: Coverage;
-    intendedEvidence?: EvidenceMap;
-    key: ReceiptKey;
-    legacyKey?: ReceiptKey;
-    required: ReviewerId[];
-}, deps: {
-    readReceipt: (key: ReceiptKey) => DiffReviewReceipt | null;
-    readReview: (runId: string, reviewerId: ReviewerId) => StoredReview | null;
-}): DiffReviewState;
-
-declare const EVIDENCE_CLASSES: readonly ["packet", "worktree"];
-type EvidenceClass = (typeof EVIDENCE_CLASSES)[number];
-declare const HARNESS_SEATS: readonly ["claude", "gate"];
-type HarnessSeat = (typeof HARNESS_SEATS)[number];
-declare const EVIDENCE_SEATS_RAW: readonly ["codex", "grok", "claude", "claude", "gate"];
-type EvidenceSeat = (typeof EVIDENCE_SEATS_RAW)[number];
-declare const EVIDENCE_SEATS: readonly EvidenceSeat[];
-declare function isEvidenceSeat(v: unknown): v is EvidenceSeat;
-declare function isEvidenceClass(v: unknown): v is EvidenceClass;
-type EvidenceMap = Partial<Record<EvidenceSeat, EvidenceClass>>;
-interface SandboxProfileRef {
-    id: string;
-    version: number;
-}
-type SandboxProfileMap = Partial<Record<EvidenceSeat, SandboxProfileRef>>;
-declare const POLICY_VERSION_LEGACY = 1;
-declare const POLICY_VERSION_EVIDENCE = 2;
-declare const POLICY_VERSIONS: readonly [1, 2];
-declare function isPolicyVersion(v: unknown): v is (typeof POLICY_VERSIONS)[number];
-declare function receiptPolicyVersion(v: unknown): number;
-declare function resolvePolicyVersion(intended: EvidenceMap): number;
-interface PolicyHashInputs {
-    coveragePolicy: CoveragePolicy;
-    diffMode: DiffMode;
-    intendedEvidence?: EvidenceMap;
-    reviewerPolicy: string[];
-    sandboxProfiles?: SandboxProfileMap;
-}
-declare function computePolicyHashAt(inputs: PolicyHashInputs, version: number): string;
-interface EvidenceGap {
-    intended: EvidenceClass;
-    realized: EvidenceClass | 'unknown';
-    seat: EvidenceSeat;
-}
-declare function evidenceShortfall(intended: EvidenceMap, realized: EvidenceMap | undefined): EvidenceGap[];
-declare function formatEvidenceShortfall(gaps: EvidenceGap[]): string;
-
 interface ClusterInfo {
     clusterId: string;
     corroboration: number;
@@ -768,6 +638,7 @@ interface StagePlan {
 }
 declare function planPlacement(records: GateVerdictRecord[], opts: {
     posture: PostingPosture;
+    prHunks?: ReadonlyMap<string, Hunk[]>;
     reviewersRun: number;
 }): StagePlan;
 declare function renderInlineComment(placed: PlacedFinding, reviewersRun: number): string;
@@ -776,6 +647,7 @@ interface SummaryBodyInput {
     headSha: string;
     plan: StagePlan;
     reviewerIds: string[];
+    sinceSha?: string;
 }
 declare function renderSummaryBody(input: SummaryBodyInput): string;
 interface StagedComment {
@@ -811,7 +683,7 @@ interface StageSuccess {
 }
 interface StageFailure {
     error: string;
-    kind: 'foreign-pending' | 'gh-failed' | 'head-moved' | 'unbound-head' | 'unreadable';
+    kind: 'foreign-pending' | 'gh-failed' | 'head-moved' | 'kept-pending' | 'unbound-head' | 'unreadable';
     ok: false;
 }
 type StageResult = StageFailure | StageSuccess;
@@ -840,6 +712,7 @@ declare function classifyPending(reviews: ReviewSummary[]): PendingState;
 declare function parseReviewSummaries(text: string): ReviewSummary[];
 declare function stageReview(payload: StagedReviewPayload, target: StageTarget, deps: {
     gh: GhRunner;
+    keepOurPending?: boolean;
     log?: (m: string) => void;
     reviewedHeadSha: string;
 }): StageResult;
@@ -1016,6 +889,185 @@ interface GateDispositionSummary {
     trailWritten: boolean;
     verdictCounts: Record<string, number>;
 }
+
+interface ReceiptCoverage {
+    includedFiles: number;
+    omitted: {
+        kind: string;
+        path: string;
+        reason: string;
+    }[];
+    omittedFiles: number;
+    totalFiles: number;
+}
+interface PeerReviewerRecord {
+    id: string;
+    state: TerminalState;
+    vendor: string;
+}
+interface DiffReviewReceipt {
+    baseRef: string | null;
+    baseSha: string | null;
+    completed: ReviewerId[];
+    coverage: ReceiptCoverage;
+    peerReviewers?: PeerReviewerRecord[];
+    gateDisposition?: GateDispositionSummary;
+    diffDigest: string;
+    diffMode: DiffMode;
+    headSha: string;
+    intendedEvidence?: EvidenceMap;
+    policyHash: string;
+    policyVersion?: number;
+    realizedEvidence?: EvidenceMap;
+    repo: string | null;
+    companions?: string[];
+    reviewerPolicy: ReviewerId[];
+    runId: string;
+    sandboxProfiles?: SandboxProfileMap;
+    vendors: string[];
+}
+interface CoveragePolicy {
+    ceilingBytes: number;
+}
+declare function computePolicyHash(args: {
+    coveragePolicy: CoveragePolicy;
+    diffMode: DiffMode;
+    reviewerPolicy: ReviewerId[];
+}): string;
+interface ReceiptKey {
+    baseSha: string | null;
+    diffDigest: string;
+    headSha: string;
+    policyHash: string;
+    repo: string | null;
+}
+declare function receiptKeyHash(key: ReceiptKey): string;
+declare function defaultReceiptStore(): string;
+declare function receiptPath(storeDir: string, key: ReceiptKey): string;
+declare function keyOf(receipt: DiffReviewReceipt): ReceiptKey;
+declare function receiptIdentityMatches(receipt: DiffReviewReceipt, key: ReceiptKey): boolean;
+declare function writeReceipt(storeDir: string, receipt: DiffReviewReceipt): string;
+declare function validateReceiptShape(value: unknown): DiffReviewReceipt;
+declare function readReceipt(storeDir: string, key: ReceiptKey): DiffReviewReceipt | null;
+declare function coverageShortfall(coverage: ReceiptCoverage): string[];
+declare function summarizeCoverage(coverage: Coverage): ReceiptCoverage;
+interface BuildReceiptResult {
+    error?: string;
+    ok: boolean;
+    receipt?: DiffReviewReceipt;
+}
+declare function buildDiffReceipt(args: {
+    baseRef: string | null;
+    baseSha: string | null;
+    coverage: Coverage;
+    coveragePolicy: CoveragePolicy;
+    diffDigest: string;
+    diffMode: DiffMode;
+    diffTruncated: boolean;
+    headSha: string;
+    intendedEvidence?: EvidenceMap;
+    realizedEvidence?: EvidenceMap;
+    repo: string | null;
+    required: ReviewerId[];
+    reviews: StoredReview[];
+    runId: string;
+    sandboxProfiles?: SandboxProfileMap;
+}): BuildReceiptResult;
+type DiffReviewReason = 'reviewed' | 'no-receipt' | 'stale' | 'incomplete-policy' | 'incomplete-coverage' | 'evidence-degraded' | 'artifact-missing';
+interface DiffReviewState {
+    evidenceGaps?: ReturnType<typeof evidenceShortfall>;
+    reason: DiffReviewReason;
+    receipt: DiffReviewReceipt | null;
+    reviewed: boolean;
+}
+declare function resolveReceipt(readReceipt: (key: ReceiptKey) => DiffReviewReceipt | null, key: ReceiptKey, legacyKey?: ReceiptKey): DiffReviewReceipt | null;
+declare function isDiffReviewed(live: {
+    acceptDegraded?: boolean;
+    coverage: Coverage;
+    intendedEvidence?: EvidenceMap;
+    key: ReceiptKey;
+    legacyKey?: ReceiptKey;
+    required: ReviewerId[];
+}, deps: {
+    readReceipt: (key: ReceiptKey) => DiffReviewReceipt | null;
+    readReview: (runId: string, reviewerId: ReviewerId) => StoredReview | null;
+}): DiffReviewState;
+
+declare const EVIDENCE_CLASSES: readonly ["packet", "worktree"];
+type EvidenceClass = (typeof EVIDENCE_CLASSES)[number];
+declare const HARNESS_SEATS: readonly ["claude", "gate"];
+type HarnessSeat = (typeof HARNESS_SEATS)[number];
+declare const EVIDENCE_SEATS_RAW: readonly ["codex", "grok", "claude", "claude", "gate"];
+type EvidenceSeat = (typeof EVIDENCE_SEATS_RAW)[number];
+declare const EVIDENCE_SEATS: readonly EvidenceSeat[];
+declare function isEvidenceSeat(v: unknown): v is EvidenceSeat;
+declare function isEvidenceClass(v: unknown): v is EvidenceClass;
+type EvidenceMap = Partial<Record<EvidenceSeat, EvidenceClass>>;
+interface SandboxProfileRef {
+    id: string;
+    version: number;
+}
+type SandboxProfileMap = Partial<Record<EvidenceSeat, SandboxProfileRef>>;
+declare const POLICY_VERSION_LEGACY = 1;
+declare const POLICY_VERSION_EVIDENCE = 2;
+declare const POLICY_VERSIONS: readonly [1, 2];
+declare function isPolicyVersion(v: unknown): v is (typeof POLICY_VERSIONS)[number];
+declare function receiptPolicyVersion(v: unknown): number;
+declare function resolvePolicyVersion(intended: EvidenceMap): number;
+interface PolicyHashInputs {
+    coveragePolicy: CoveragePolicy;
+    diffMode: DiffMode;
+    intendedEvidence?: EvidenceMap;
+    reviewerPolicy: string[];
+    sandboxProfiles?: SandboxProfileMap;
+}
+declare function computePolicyHashAt(inputs: PolicyHashInputs, version: number): string;
+interface EvidenceGap {
+    intended: EvidenceClass;
+    realized: EvidenceClass | 'unknown';
+    seat: EvidenceSeat;
+}
+declare function evidenceShortfall(intended: EvidenceMap, realized: EvidenceMap | undefined): EvidenceGap[];
+declare function formatEvidenceShortfall(gaps: EvidenceGap[]): string;
+
+interface FollowUp {
+    hasMerge: boolean;
+    sinceSha: string;
+}
+declare const sha7: (sha: string) => string;
+declare const OUTSIDE_FOLLOW_UP_RANGE = "outside the follow-up range";
+declare const hostDemotionLabel: (r: {
+    downgradeReason?: string | null;
+    reason?: string | null;
+}) => string;
+declare const followUpSentence: (head: string, sinceSha: string) => string;
+declare const SINCE_NEEDS_PR_URL: string;
+declare function sinceFlagError(raw: string, combo?: {
+    holistic?: boolean;
+    product?: boolean;
+    security?: boolean;
+}): string | null;
+declare const COMPARE_RANGE_JQ = "{status, base: .base_commit.sha, parents: [.commits[] | (.parents | length)]}";
+declare function readCompareRange(text: string, since: string): FollowUp | {
+    error: string;
+};
+interface RestrictedDiff {
+    diff: string;
+    dropped: string[];
+    kept: string[];
+}
+declare function restrictToPrFiles(rangeDiff: string, ...prDiffs: string[]): RestrictedDiff;
+declare const RANGE_RESTRICTION = ", restricted to the files this pull request changes";
+declare function followUpClause(args: FollowUp & {
+    follows?: 'diff' | 'skeleton';
+    headSha: string;
+}): string;
+declare function followUpGateNote(args: {
+    evidence: EvidenceClass;
+    headSha: string;
+    sinceSha: string;
+}): string;
+declare const FOLLOW_UP_NO_RECEIPT = "a follow-up review (--since) saw only the new commits, so it cannot answer for the whole pull request";
 
 interface ConventionReader {
     read(relPath: string, maxBytes?: number): Promise<string | null>;
@@ -1365,6 +1417,7 @@ interface ReviewModeOptions {
     diffMode?: DiffMode;
     diffText?: string;
     directive?: string;
+    followUp?: FollowUp;
     intent?: string;
     headShaOverride?: string;
     maxChunks?: number;
@@ -1493,6 +1546,7 @@ interface EvidenceManifest {
     sandboxProfiles: SandboxProfileMap;
     schemaVersion: number;
     scopeNote: string;
+    sinceSha?: string;
 }
 declare function parseLsTree(text: string): ManifestBlob[];
 declare function readReadableSurface(worktree: string, headSha: string, deps: {
@@ -1504,6 +1558,7 @@ declare function buildEvidenceManifest(args: {
     readableSurface: ManifestBlob[];
     realizedEvidence: EvidenceMap;
     sandboxProfiles: SandboxProfileMap;
+    sinceSha?: string;
 }): EvidenceManifest;
 declare function writeEvidenceManifest(baseDir: string, runId: string, manifest: EvidenceManifest): boolean;
 
@@ -1550,6 +1605,7 @@ interface CodeReviewSeatPromptArgs {
     ciEvidence?: string;
     ciEvidenceUnavailable?: string;
     diff: string;
+    followUp?: FollowUp;
     headSha: string;
     history?: boolean;
     conventionsPath?: string;
@@ -1914,4 +1970,4 @@ declare function resolveMode(v: string): string;
 declare function isMode(v: string): v is ModeName;
 declare function isImplemented(mode: ModeName): boolean;
 
-export { AGENT_INSTRUCTION_NAMES, type AcquireDiffOpts, type AcquiredDiff, type AgreementPoint, type AuthoredText, BASE_TIP_REF, type BrainstormClaudeSeams, type BrainstormOptions, BrainstormResult, type BuildReceiptResult, CI_EVIDENCE_BOTH_REASON, CI_EVIDENCE_LIMITS, CI_EVIDENCE_TRAIL_FILE, CI_OUTPUT_PATTERNS, CLAUDE_CAPABILITY_FENCE, CLAUDE_EFFORTS, CLAUDE_EVIDENCE_MAX_TURNS, CLAUDE_INACTIVITY_TIMEOUT_MS, CLAUDE_READ_TOOLS, CLAUDE_REVIEW_DENIED_TOOLS, CLAUDE_WEB_MAX_TURNS, CLAUDE_WEB_TOOLS, CODEX_INACTIVITY_TIMEOUT_MS, CODEX_RETRY_NOTE_RE, CODEX_SANDBOX_PROFILE, CODEX_STDIN_BANNER, COLD_PEER_ROLE, CONVENTIONS_INLINE_MAX, CONVENTIONS_IN_TREE_DIR, CONVENTIONS_IN_TREE_FILE, CONVENTIONS_IN_TREE_REL, CONVENTIONS_TOUCH_NEEDLE, CORE_WORKTREE_REVIEW_TIMEOUT_MS, type CiEvidenceInput, type CiEvidenceLimits, type CiEvidenceResolution, type CiEvidenceResult, type ClaudeSeatFence, type ClaudeVoiceFence, type ClaudeVoiceSeams, type CodeReviewSeatPromptArgs, type CodexFailKind, type CodexReviewResult, type CodexReviewSeams, type CodexSandboxPaths, type ConsultResult, type ConsultSynthesis, type ConventionCitation, type ConventionFileEntry, type ConventionManifest, type ConventionReader, type ConventionSpan, type ConventionTier, type ConventionsIndex, type ConventionsLayout, type ConventionsRead, type Coverage, type CoverageFileEntry, type CoveragePolicy, Critique, CritiqueStance, DEFAULT_COVERAGE_CEILING, DEFAULT_OBJECTIVE, DEFAULT_POSTURE, DEFAULT_VOICE_TIMEOUT_MS$1 as DEFAULT_VOICE_TIMEOUT_MS, DESCRIPTION_KEY, DIRECTIVE_CLAUSE_BUDGET, type DepManifestHit, type DepSurfaceResult, type DiffMode, type DiffReviewReason, type DiffReviewReceipt, type DiffReviewState, type DivergencePoint, DocRef, ENSEMBLE_CONFIG_PATH, EVIDENCE_CLASSES, EVIDENCE_MANIFEST_FILE, EVIDENCE_MANIFEST_SCHEMA_VERSION, EVIDENCE_SEATS, type EgressDenial, type EgressProxy, type EnsureGrokLoginOpts, type EvidenceClass, type EvidenceGap, type EvidenceManifest, type EvidenceMap, type EvidenceSeat, FILE_CONTEXT_BUDGET, type FileDiff, type FileKind, type FindingReach, type FixtureAnchor, type FixtureScore, GROK_CLI_SANDBOX, GROK_INACTIVITY_TIMEOUT_MS, GROK_LOGIN_EXPIRY_FAIL_PREFIX, GROK_LOGIN_MARGIN_MS, GROK_PACKET_REVIEW_TIMEOUT_MS, GROK_PREFLIGHT_CANCELLED_WHY, GROK_REVIEW_TOOLS, GROK_SANDBOX_PROFILE, GROK_STATUS_API_KEY, GROK_STATUS_AUTHENTICATED_VIA_PREFIX, GROK_STATUS_LOGGED_IN_PREFIX, GROK_STATUS_NOT_AUTHENTICATED, GROK_STREAM_LIMIT, GROK_WEB_TOOL, GROK_WORKTREE_REVIEW_TIMEOUT_MS, type GatherConfig, type GatheredConventions, type GhResult, type GhRunner, type GitRun, type GitRunAsync, GrokLoginExpiryError, type GrokModelsResult, type GrokModelsRun, type GrokModelsRunner, GrokPreflightCancelledError, type GrokStreamSummary, type GrokToolFence, HARNESS_SEATS, HOLISTIC_DEFAULTS, HOLISTIC_MIN_ANCHOR_NONWS, HOLISTIC_SEAT_ID, HOLISTIC_SEVERITY_CAP, type HarnessSeat, type HolisticEntry, type HolisticFixture, type HolisticPlan, type HolisticPolicyDeps, type HolisticPromptArgs, type HolisticProvenance, type HolisticRunner, type HolisticSeatFlags, type HolisticSite, type HolisticSiteRole, IMPLEMENTED_MODES, INTENT_CLAUSE_BUDGET, Idea, type InlineSecretHit, type JudgeSpec, MDNS_RESPONDER_SOCKET, MODES, MODE_ALIASES, type ManifestBlob, type ModeName, type NearMiss, OPERATOR_REVIEW_METHOD, type OmitReason, POLICY_VERSIONS, POLICY_VERSION_EVIDENCE, POLICY_VERSION_LEGACY, PR_CONVERSATION_LIMITS, PR_CONVERSATION_SCHEMA_VERSION, PR_CONVERSATION_TEXT_FILE, PR_CONVERSATION_TRAIL_FILE, type PacketsReady, type ParseDiffOptions, type ParsedCritique, type ParsedIdeas, type ParsedSynthesis, type PeerReviewerRecord, type PendingState, type PersistReviewInput, type PlacedFinding, type PlantedPositive, type PolicyHashInputs, type PostingPosture, type PrConversation, type PrConversationInput, type PrConversationItem, type PrConversationKind, type PrConversationLimits, type PrConversationResult, type PrPushContext, type PreflightError, type PreflightErrorKind, type PushFenceVerdict, QUALIFY_PROBE_PORT, QUALITY_LENS, RAISED_CONTRACT, RAISED_QUOTE_MIN, REACH_SIZES, REACH_TEXT_CAP, REPO_CONVENTIONS_CONFIG, REPO_CONVENTIONS_CONFIG_MAX_BYTES, REPO_LOCATION_ENV, RETRIES_ON_PACKET, REVIEWERS_FILE, REVIEWER_DEFAULTS, REVIEW_ADAPTERS, REVIEW_TIMEOUT_MS, type RaisedContext, type RaisedKind, type RaisedPoint, RankedIdea, RawIdea, type ReachSize, type ReadDepth, type ReceiptCoverage, type ReceiptKey, type RepoConventionsConfig, type RepoLocation, ResolvedVoiceConfig, type ReviewEvidence, ReviewFinding, type ReviewModeOptions, type ReviewModeResult, ReviewPacket, type ReviewPart, ReviewProfile, type ReviewSummary, ReviewerConfig, type ReviewerExec, type ReviewerExecOpts, type ReviewerExecResult, ReviewerId, type RiskyImportHit, type RunHolisticLensOptions, type RunReviewOpts, SANDBOX_WRITABLE_TMP, SKELETON_TRAIL_FILE, STAGE_MARKER, STREAM_CUT_EVENT, STREAM_DELTAS_KEPT_EVENT, STRIPPED_INSTRUCTION_PATHS, SUGGESTION_HARD_CAP, type SandboxProfileMap, type SandboxProfileRef, type ScoredFinding, type SeatCancel, SeatDiagnostics, type SeatTimeoutReason, type SeatUsage, type SecretScanResult, type SensitivePathHit, Severity, type SiteCheck, type SiteReader, type StageCounts, type StageFailure, type StagePlan, type StageResult, type StageSuccess, type StageTarget, type StagedComment, type StagedReviewPayload, type StartEgressProxyOpts, StoredReview, type StreamResultEvent, type SummaryBodyInput, SynthesisResult, THIN_MIN_PART_BYTES, THIN_OUTPUT_TOKENS_PER_KB, TRANSIENT_FAST_FAIL_MS, TRANSIENT_RETRY_DELAYS_MS, TerminalState, type TextSecretHit, UNTRUSTED_INSTRUCTIONS_CLAUSE, USAGE_LIMIT_FAIL_PREFIX, VOICES_FILE, VOICE_ADAPTERS, VOICE_DEFAULTS, type VerifySandboxPaths, type VoiceAnswerResult, VoiceConfig, VoiceCritiqueResult$1 as VoiceCritiqueResult, VoiceGenerateResult, VoiceId, type VoiceRunResult, type VoicesSeatSpec, type Worktree, type WorktreeEvidence, acquireDiff, allowedRootsFromConfig, applyHolisticPolicy, asRecord, assertRosterAdvisors, attemptFailureWhy, baseFetchRefspec, boundedStreamHeadTail, boundedStreamTail, buildClaudeEvidenceArgs, buildClaudeReviewArgs, buildClaudeVoiceArgs, buildCodexReviewArgs, buildCodexWorktreeArgs, buildDiffReceipt, buildEvidenceManifest, buildGrokReviewArgs, buildStagedReviewPayload, canonicalizeDiff, capHolisticSeverity, checkFreshness, classifyFileKind, classifyGitError, classifyPending, claudeAdvisorArgs, claudeAdvisorEnv, claudeFenceProfile, claudeWorktreePromptSuffix, codexRetryNote, codexSandboxSupported, codexStreamFailure, computeCoverage, computePolicyHash, computePolicyHashAt, index as consult, conventionsAwareReader, conventionsFileClause, conventionsIndex, conventionsPointer, conventionsReadOf, conventionsStep, conversationArtifact, conversationClause, coverageCounts, coverageShortfall, defaultCodexSandboxPaths, defaultReceiptStore, defuseUntrusted, describeConversation, describeUsage, diffDigest, directiveClause, directiveShown, effectiveSshFrom, ensureGrokLogin, ensureSandboxProfile, escapesRoot, evaluatePushFence, evidenceShortfall, extractDirRefs, extractGrokText, extractIncludes, extractRefs, extractStreamResult, fallbackSynthesis$1 as fallbackSynthesis, fetchCiEvidence, fetchPrConversation, findQuoteSpan, findQuoteSpans, findingTrailer, formatEvidenceShortfall, fsConventionReader, gatherConventions, gitConventionReader, gitHasCommit, gitRootEntriesAtHead, grokAllowedTools, grokLoginWarningLine, grokToolFence, hasDepSurface, hasGeneratedFirstLine, hasGeneratedHeader, hasRaisedInput, holisticCapWasLifted, homeReadDenyRules, intentClause, isCommitSha, isConventionsDoc, isDiffReviewed, isEnsembleStagedReview, isEvidenceClass, isEvidenceSeat, isGrokLoginExpiryFailure, isHolisticRecord, isImplemented, isMode, isPolicyVersion, isPreflightError, isRetryableApiStatus, isSettledApiFailure, isStrippedPath, isTestPath, isTransientApiErrorReply, isUnder, isUnsafeReadRoot, isUsageLimitFailure, isUsageLimitReply, joinStreamHeadTail, judgeConfig, keyOf, killTree, linkableUrl, listReviewers, listVoices, loadHolisticFixture, loadHolisticSeat, loadJudge, loadPostingPosture, loadReviewers, loadVoices, loadVoicesSeat, makeEscalatingKill, makeNeutralSeatCwd, makeOwnerOnlyTempDir, materializeWorktree, materializeWorktreeAsync, materializedDiffClause, meetsInlineFloor, memoryConventionReader, missingConfig, omittedLine, packetRetryAfterWorktree, parseConventionCitation, parseCritique, parseDiffFiles, parseGrokStream, parseHolisticSites, parseIdeas, parseJudge, parseLsTree, parsePushContext, parseReach, parseReviewSummaries, parseReviewers, parseSeatAdvisor, parseSeatUsage, parseSynthesis, parseTrailerIds, parseVoices, persistReview, persistedGrokStream, pickSynthesizer$1 as pickSynthesizer, planPlacement, proxyEnv, readConventionsLayout, readDepthOf, readEnsembleConfig, readOnlyWorktreeClause, readReadableSurface, readReceipt, readReview, readReviewsForRun, reapWorktree, reapWorktreeAsync, receiptIdentityMatches, receiptKeyHash, receiptPath, receiptPolicyVersion, redactUrlCredentials, remoteSlug, renderCodeReviewSeatPrompt, renderCodexSandboxProfile, renderCritiquePrompt, renderGeneratePrompt, renderHolisticPrompt, renderInlineComment, renderSummaryBody, renderSynthesisPrompt, renderVerifySandboxProfile, repoConventionsConfig, repoIdFromSlug, repoTreePath, resolveBase, resolveBin, resolveCiEvidence, resolveClaudeBin, resolveCodexBin, resolveGrokBin, resolveHolisticPlan, resolveHolisticSeat, resolveInRepo, resolveMode, resolvePolicyVersion, resolvePosture, resolveReceipt, resolveRepoId, resolveRepoLocation, resolveRepoLocationAsync, resolveReviewSandbox, resolveReviewer, resolveVoicesSeat, reviewDir, reviewMethod, rootAllowed, runBrainstormMode, runClaudeReview, runClaudeReviewVoice, runClaudeVoice, runCodexReview, runGrokReview, runHolisticLens, runReviewMode, runReviewerExec, sanitizePathSegment, scanDependencySurface, scanDiffForSecrets, scanTextForSecrets, scoreHolisticFixture, scrubRepoEnv, seatFailureMeta, setContextBudget, sha256Hex, stageReview, startEgressProxy, stripAgentInstructions, stripAgentInstructionsAsync, stripHtmlComments, summarizeCoverage, toCodexResult, trackSeatCancel, transportEnv, validateReceiptShape, verifyFixtureAnchors, verifyRaised, verifySiteAtHead, worktreeFirstLineReader, worktreeReader, wrapWithSandbox, writeCodexSandboxProfile, writeConventionsInTree, writeEvidenceManifest, writeExclusive, writeReceipt, writeTrailFile };
+export { AGENT_INSTRUCTION_NAMES, type AcquireDiffOpts, type AcquiredDiff, type AgreementPoint, type AuthoredText, BASE_TIP_REF, type BrainstormClaudeSeams, type BrainstormOptions, BrainstormResult, type BuildReceiptResult, CI_EVIDENCE_BOTH_REASON, CI_EVIDENCE_LIMITS, CI_EVIDENCE_TRAIL_FILE, CI_OUTPUT_PATTERNS, CLAUDE_CAPABILITY_FENCE, CLAUDE_EFFORTS, CLAUDE_EVIDENCE_MAX_TURNS, CLAUDE_INACTIVITY_TIMEOUT_MS, CLAUDE_READ_TOOLS, CLAUDE_REVIEW_DENIED_TOOLS, CLAUDE_WEB_MAX_TURNS, CLAUDE_WEB_TOOLS, CODEX_INACTIVITY_TIMEOUT_MS, CODEX_RETRY_NOTE_RE, CODEX_SANDBOX_PROFILE, CODEX_STDIN_BANNER, COLD_PEER_ROLE, COMPARE_RANGE_JQ, CONVENTIONS_INLINE_MAX, CONVENTIONS_IN_TREE_DIR, CONVENTIONS_IN_TREE_FILE, CONVENTIONS_IN_TREE_REL, CONVENTIONS_TOUCH_NEEDLE, CORE_WORKTREE_REVIEW_TIMEOUT_MS, type CiEvidenceInput, type CiEvidenceLimits, type CiEvidenceResolution, type CiEvidenceResult, type ClaudeSeatFence, type ClaudeVoiceFence, type ClaudeVoiceSeams, type CodeReviewSeatPromptArgs, type CodexFailKind, type CodexReviewResult, type CodexReviewSeams, type CodexSandboxPaths, type ConsultResult, type ConsultSynthesis, type ConventionCitation, type ConventionFileEntry, type ConventionManifest, type ConventionReader, type ConventionSpan, type ConventionTier, type ConventionsIndex, type ConventionsLayout, type ConventionsRead, type Coverage, type CoverageFileEntry, type CoveragePolicy, Critique, CritiqueStance, DEFAULT_COVERAGE_CEILING, DEFAULT_OBJECTIVE, DEFAULT_POSTURE, DEFAULT_VOICE_TIMEOUT_MS$1 as DEFAULT_VOICE_TIMEOUT_MS, DESCRIPTION_KEY, DIRECTIVE_CLAUSE_BUDGET, type DepManifestHit, type DepSurfaceResult, type DiffMode, type DiffReviewReason, type DiffReviewReceipt, type DiffReviewState, type DivergencePoint, DocRef, ENSEMBLE_CONFIG_PATH, EVIDENCE_CLASSES, EVIDENCE_MANIFEST_FILE, EVIDENCE_MANIFEST_SCHEMA_VERSION, EVIDENCE_SEATS, type EgressDenial, type EgressProxy, type EnsureGrokLoginOpts, type EvidenceClass, type EvidenceGap, type EvidenceManifest, type EvidenceMap, type EvidenceSeat, FILE_CONTEXT_BUDGET, FOLLOW_UP_NO_RECEIPT, type FileDiff, type FileKind, type FindingReach, type FixtureAnchor, type FixtureScore, type FollowUp, GROK_CLI_SANDBOX, GROK_INACTIVITY_TIMEOUT_MS, GROK_LOGIN_EXPIRY_FAIL_PREFIX, GROK_LOGIN_MARGIN_MS, GROK_PACKET_REVIEW_TIMEOUT_MS, GROK_PREFLIGHT_CANCELLED_WHY, GROK_REVIEW_TOOLS, GROK_SANDBOX_PROFILE, GROK_STATUS_API_KEY, GROK_STATUS_AUTHENTICATED_VIA_PREFIX, GROK_STATUS_LOGGED_IN_PREFIX, GROK_STATUS_NOT_AUTHENTICATED, GROK_STREAM_LIMIT, GROK_WEB_TOOL, GROK_WORKTREE_REVIEW_TIMEOUT_MS, type GatherConfig, type GatheredConventions, type GhResult, type GhRunner, type GitRun, type GitRunAsync, GrokLoginExpiryError, type GrokModelsResult, type GrokModelsRun, type GrokModelsRunner, GrokPreflightCancelledError, type GrokStreamSummary, type GrokToolFence, HARNESS_SEATS, HOLISTIC_DEFAULTS, HOLISTIC_MIN_ANCHOR_NONWS, HOLISTIC_SEAT_ID, HOLISTIC_SEVERITY_CAP, type HarnessSeat, type HolisticEntry, type HolisticFixture, type HolisticPlan, type HolisticPolicyDeps, type HolisticPromptArgs, type HolisticProvenance, type HolisticRunner, type HolisticSeatFlags, type HolisticSite, type HolisticSiteRole, IMPLEMENTED_MODES, INTENT_CLAUSE_BUDGET, Idea, type InlineSecretHit, type JudgeSpec, MDNS_RESPONDER_SOCKET, MODES, MODE_ALIASES, type ManifestBlob, type ModeName, type NearMiss, OPERATOR_REVIEW_METHOD, OUTSIDE_FOLLOW_UP_RANGE, type OmitReason, POLICY_VERSIONS, POLICY_VERSION_EVIDENCE, POLICY_VERSION_LEGACY, PR_CONVERSATION_LIMITS, PR_CONVERSATION_SCHEMA_VERSION, PR_CONVERSATION_TEXT_FILE, PR_CONVERSATION_TRAIL_FILE, type PacketsReady, type ParseDiffOptions, type ParsedCritique, type ParsedIdeas, type ParsedSynthesis, type PeerReviewerRecord, type PendingState, type PersistReviewInput, type PlacedFinding, type PlantedPositive, type PolicyHashInputs, type PostingPosture, type PrConversation, type PrConversationInput, type PrConversationItem, type PrConversationKind, type PrConversationLimits, type PrConversationResult, type PrPushContext, type PreflightError, type PreflightErrorKind, type PushFenceVerdict, QUALIFY_PROBE_PORT, QUALITY_LENS, RAISED_CONTRACT, RAISED_QUOTE_MIN, RANGE_RESTRICTION, REACH_SIZES, REACH_TEXT_CAP, REPO_CONVENTIONS_CONFIG, REPO_CONVENTIONS_CONFIG_MAX_BYTES, REPO_LOCATION_ENV, RETRIES_ON_PACKET, REVIEWERS_FILE, REVIEWER_DEFAULTS, REVIEW_ADAPTERS, REVIEW_TIMEOUT_MS, type RaisedContext, type RaisedKind, type RaisedPoint, RankedIdea, RawIdea, type ReachSize, type ReadDepth, type ReceiptCoverage, type ReceiptKey, type RepoConventionsConfig, type RepoLocation, ResolvedVoiceConfig, type RestrictedDiff, type ReviewEvidence, ReviewFinding, type ReviewModeOptions, type ReviewModeResult, ReviewPacket, type ReviewPart, ReviewProfile, type ReviewSummary, ReviewerConfig, type ReviewerExec, type ReviewerExecOpts, type ReviewerExecResult, ReviewerId, type RiskyImportHit, type RunHolisticLensOptions, type RunReviewOpts, SANDBOX_WRITABLE_TMP, SINCE_NEEDS_PR_URL, SKELETON_TRAIL_FILE, STAGE_MARKER, STREAM_CUT_EVENT, STREAM_DELTAS_KEPT_EVENT, STRIPPED_INSTRUCTION_PATHS, SUGGESTION_HARD_CAP, type SandboxProfileMap, type SandboxProfileRef, type ScoredFinding, type SeatCancel, SeatDiagnostics, type SeatTimeoutReason, type SeatUsage, type SecretScanResult, type SensitivePathHit, Severity, type SiteCheck, type SiteReader, type StageCounts, type StageFailure, type StagePlan, type StageResult, type StageSuccess, type StageTarget, type StagedComment, type StagedReviewPayload, type StartEgressProxyOpts, StoredReview, type StreamResultEvent, type SummaryBodyInput, SynthesisResult, THIN_MIN_PART_BYTES, THIN_OUTPUT_TOKENS_PER_KB, TRANSIENT_FAST_FAIL_MS, TRANSIENT_RETRY_DELAYS_MS, TerminalState, type TextSecretHit, UNTRUSTED_INSTRUCTIONS_CLAUSE, USAGE_LIMIT_FAIL_PREFIX, VOICES_FILE, VOICE_ADAPTERS, VOICE_DEFAULTS, type VerifySandboxPaths, type VoiceAnswerResult, VoiceConfig, VoiceCritiqueResult$1 as VoiceCritiqueResult, VoiceGenerateResult, VoiceId, type VoiceRunResult, type VoicesSeatSpec, type Worktree, type WorktreeEvidence, acquireDiff, allowedRootsFromConfig, applyHolisticPolicy, asRecord, assertRosterAdvisors, attemptFailureWhy, baseFetchRefspec, boundedStreamHeadTail, boundedStreamTail, buildClaudeEvidenceArgs, buildClaudeReviewArgs, buildClaudeVoiceArgs, buildCodexReviewArgs, buildCodexWorktreeArgs, buildDiffReceipt, buildEvidenceManifest, buildGrokReviewArgs, buildStagedReviewPayload, canonicalizeDiff, capHolisticSeverity, checkFreshness, classifyFileKind, classifyGitError, classifyPending, claudeAdvisorArgs, claudeAdvisorEnv, claudeFenceProfile, claudeWorktreePromptSuffix, codexRetryNote, codexSandboxSupported, codexStreamFailure, computeCoverage, computePolicyHash, computePolicyHashAt, index as consult, conventionsAwareReader, conventionsFileClause, conventionsIndex, conventionsPointer, conventionsReadOf, conventionsStep, conversationArtifact, conversationClause, coverageCounts, coverageShortfall, defaultCodexSandboxPaths, defaultReceiptStore, defuseUntrusted, describeConversation, describeUsage, diffDigest, directiveClause, directiveShown, effectiveSshFrom, ensureGrokLogin, ensureSandboxProfile, escapesRoot, evaluatePushFence, evidenceShortfall, extractDirRefs, extractGrokText, extractIncludes, extractRefs, extractStreamResult, fallbackSynthesis$1 as fallbackSynthesis, fetchCiEvidence, fetchPrConversation, findQuoteSpan, findQuoteSpans, findingTrailer, followUpClause, followUpGateNote, followUpSentence, formatEvidenceShortfall, fsConventionReader, gatherConventions, gitConventionReader, gitHasCommit, gitRootEntriesAtHead, grokAllowedTools, grokLoginWarningLine, grokToolFence, hasDepSurface, hasGeneratedFirstLine, hasGeneratedHeader, hasRaisedInput, holisticCapWasLifted, homeReadDenyRules, hostDemotionLabel, intentClause, isCommitSha, isConventionsDoc, isDiffReviewed, isEnsembleStagedReview, isEvidenceClass, isEvidenceSeat, isGrokLoginExpiryFailure, isHolisticRecord, isImplemented, isMode, isPolicyVersion, isPreflightError, isRetryableApiStatus, isSettledApiFailure, isStrippedPath, isTestPath, isTransientApiErrorReply, isUnder, isUnsafeReadRoot, isUsageLimitFailure, isUsageLimitReply, joinStreamHeadTail, judgeConfig, keyOf, killTree, linkableUrl, listReviewers, listVoices, loadHolisticFixture, loadHolisticSeat, loadJudge, loadPostingPosture, loadReviewers, loadVoices, loadVoicesSeat, makeEscalatingKill, makeNeutralSeatCwd, makeOwnerOnlyTempDir, materializeWorktree, materializeWorktreeAsync, materializedDiffClause, meetsInlineFloor, memoryConventionReader, missingConfig, omittedLine, packetRetryAfterWorktree, parseConventionCitation, parseCritique, parseDiffFiles, parseGrokStream, parseHolisticSites, parseIdeas, parseJudge, parseLsTree, parsePushContext, parseReach, parseReviewSummaries, parseReviewers, parseSeatAdvisor, parseSeatUsage, parseSynthesis, parseTrailerIds, parseVoices, persistReview, persistedGrokStream, pickSynthesizer$1 as pickSynthesizer, planPlacement, proxyEnv, readCompareRange, readConventionsLayout, readDepthOf, readEnsembleConfig, readOnlyWorktreeClause, readReadableSurface, readReceipt, readReview, readReviewsForRun, reapWorktree, reapWorktreeAsync, receiptIdentityMatches, receiptKeyHash, receiptPath, receiptPolicyVersion, redactUrlCredentials, remoteSlug, renderCodeReviewSeatPrompt, renderCodexSandboxProfile, renderCritiquePrompt, renderGeneratePrompt, renderHolisticPrompt, renderInlineComment, renderSummaryBody, renderSynthesisPrompt, renderVerifySandboxProfile, repoConventionsConfig, repoIdFromSlug, repoTreePath, resolveBase, resolveBin, resolveCiEvidence, resolveClaudeBin, resolveCodexBin, resolveGrokBin, resolveHolisticPlan, resolveHolisticSeat, resolveInRepo, resolveMode, resolvePolicyVersion, resolvePosture, resolveReceipt, resolveRepoId, resolveRepoLocation, resolveRepoLocationAsync, resolveReviewSandbox, resolveReviewer, resolveVoicesSeat, restrictToPrFiles, reviewDir, reviewMethod, rootAllowed, runBrainstormMode, runClaudeReview, runClaudeReviewVoice, runClaudeVoice, runCodexReview, runGrokReview, runHolisticLens, runReviewMode, runReviewerExec, sanitizePathSegment, scanDependencySurface, scanDiffForSecrets, scanTextForSecrets, scoreHolisticFixture, scrubRepoEnv, seatFailureMeta, setContextBudget, sha256Hex, sha7, sinceFlagError, stageReview, startEgressProxy, stripAgentInstructions, stripAgentInstructionsAsync, stripHtmlComments, summarizeCoverage, toCodexResult, trackSeatCancel, transportEnv, validateReceiptShape, verifyFixtureAnchors, verifyRaised, verifySiteAtHead, worktreeFirstLineReader, worktreeReader, wrapWithSandbox, writeCodexSandboxProfile, writeConventionsInTree, writeEvidenceManifest, writeExclusive, writeReceipt, writeTrailFile };

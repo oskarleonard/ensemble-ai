@@ -100,6 +100,9 @@ beforeEach(() => {
       if (resolveShas) return JSON.stringify({ base: BASE, head: HEAD });
       throw new Error('gh api pulls: unresolved');
     }
+    // The one JSON compare read, `--since <sha>`: the new commits are ahead of that SHA.
+    const since = /\/compare\/([0-9a-f]+)\.\.\..* --jq /.exec(a)?.[1];
+    if (cmd === 'gh' && since) return JSON.stringify({ base: since.padEnd(40, '0'), parents: [1], status: 'ahead' });
     if (cmd === 'gh' && a.includes('/compare/')) return DIFF;
     if (cmd === 'gh' && args[0] === 'pr' && args[1] === 'diff') return DIFF;
     throw new Error(`unexpected exec: ${cmd} ${a}`);

@@ -1,4 +1,5 @@
 import { companionsClause } from './companions';
+import { type FollowUp, followUpClause, RANGE_RESTRICTION } from './follow-up';
 import { HISTORY_PACKET_CLAUSE } from './history-packet';
 import {
   conventionsFileClause,
@@ -30,6 +31,8 @@ export interface IntegrationPromptArgs {
   conventionsPath?: string;
   // The author's stated intent — the PR title + body (worktree.ts directiveClause). Omitted ⇒ no section.
   directive?: string;
+  // Set on a follow-up run (./follow-up): the skeleton is then only the PR's new commits.
+  followUp?: FollowUp;
   // Tracker/spec text the host resolved (worktree.ts intentClause). Omitted ⇒ no section.
   intent?: string;
   headSha: string;
@@ -49,7 +52,7 @@ there is no Bash tool, so do not try to run \`git\` or any command.
 
 ${readOnlyWorktreeClause({ headSha: args.headSha, reach: 'read every file you need', worktree: args.worktree })}
 
-The change is \`git diff ${args.baseSha}...${args.headSha}\`. It was too large for one reviewer prompt, so
+The change is \`git diff ${args.followUp?.sinceSha ?? args.baseSha}...${args.headSha}\`${args.followUp ? RANGE_RESTRICTION : ''}. It was too large for one reviewer prompt, so
 the other reviewers each read ONE PART of it. You read the WHOLE change at signature resolution —
 the skeleton below — plus the listing of every part, and you open the files at the PR head for
 anything below that level. Your job is what no part-reader could see: whether the parts fit EACH
@@ -61,7 +64,7 @@ ${args.scope}
 
 ## The whole change as a skeleton
 
-${args.skeleton}${args.directive ? directiveClause(args.directive) : ''}${args.intent ? intentClause(args.intent) : ''}
+${args.skeleton}${args.followUp ? `\n\n${followUpClause({ ...args.followUp, follows: 'skeleton', headSha: args.headSha })}` : ''}${args.directive ? directiveClause(args.directive) : ''}${args.intent ? intentClause(args.intent) : ''}
 
 ${UNTRUSTED_INSTRUCTIONS_CLAUSE}${companionsClause()}${args.conventionsPath ? conventionsFileClause(args.conventionsPath) : ''}${history}
 

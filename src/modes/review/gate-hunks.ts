@@ -38,6 +38,9 @@ export interface GatePacket {
   diff: string;
   headSha: string;
   schemaVersion: number;
+  // Present only on a follow-up run (./follow-up): `diff` starts at this earlier PR head, not at the
+  // base. The gate reads it from here, so a regate or a reseat scopes itself the way the run did.
+  sinceSha?: string;
 }
 
 // Materialize the pinned packet ONCE per run: the exact COVERED diff the reviewers saw +
@@ -48,13 +51,14 @@ export interface GatePacket {
 export function persistGatePacket(
   baseDir: string,
   runId: string,
-  input: { changedFiles?: readonly string[]; diff: string; headSha: string }
+  input: { changedFiles?: readonly string[]; diff: string; headSha: string; sinceSha?: string }
 ): void {
   const packet: GatePacket = {
     ...(input.changedFiles ? { changedFiles: [...input.changedFiles] } : {}),
     diff: input.diff,
     headSha: input.headSha,
     schemaVersion: GATE_PACKET_SCHEMA_VERSION,
+    ...(input.sinceSha ? { sinceSha: input.sinceSha } : {}),
   };
   writeTrailFile(baseDir, runId, 'packet.gate.json', JSON.stringify(packet, null, 2));
 }
@@ -62,7 +66,7 @@ export function persistGatePacket(
 export type GatePacketReadFailure = 'missing' | 'corrupt' | 'sha-mismatch';
 
 export type GatePacketRead =
-  | { changedFiles?: string[]; diff: string; ok: true }
+  | { changedFiles?: string[]; diff: string; ok: true; sinceSha?: string }
   | { ok: false; reason: GatePacketReadFailure };
 
 // Read the pinned packet back at gate time and PROVE its identity. Missing / unparseable /
@@ -108,7 +112,8 @@ export function readGatePacket(
     Array.isArray(raw.changedFiles) && raw.changedFiles.every((p) => typeof p === 'string')
       ? raw.changedFiles
       : undefined;
-  return { ...(changedFiles ? { changedFiles } : {}), diff: raw.diff, ok: true };
+  const sinceSha = typeof raw.sinceSha === 'string' && /^[0-9a-f]{40}$/.test(raw.sinceSha) ? raw.sinceSha : undefined;
+  return { ...(changedFiles ? { changedFiles } : {}), diff: raw.diff, ok: true, ...(sinceSha ? { sinceSha } : {}) };
 }
 
 // ── Unified-diff hunk parsing ─────────────────────────────────────────────────────────

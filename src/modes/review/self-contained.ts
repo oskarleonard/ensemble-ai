@@ -35,6 +35,7 @@ import { advisorViolationLine, seatDiagnostics } from './seat-run';
 import { describeUsage } from './seat-usage';
 import type { SeatDiagnostics } from '../../core/types';
 import { renderCodeReviewSeatPrompt } from './code-review-seat';
+import type { FollowUp } from './follow-up';
 import {
   type GateRunner,
   type GateVerdictRecord,
@@ -257,6 +258,8 @@ export interface ProducerPromptSidecar {
   // Whether the seat's cwd carried a history packet (the prompt's history clause is rendered iff).
   history: boolean;
   parts: number;
+  // The follow-up run's earlier head (./follow-up). Absent ⇒ the prompts cover the whole PR.
+  sinceSha?: string;
 }
 export function persistProducerPrompts(
   baseDir: string,
@@ -434,6 +437,9 @@ export interface ClaudeLayerOptions {
   // What people and bots already wrote on the PR (cli.ts fetchConversation). Reaches the GATE and
   // nobody else. Absent (opted out, not a PR, a failed fetch) ⇒ no clause, byte-identical prompt.
   conversation?: PrConversation;
+  // Set on a follow-up run (./follow-up): the producer's prompt gets the clause. The gate reads the
+  // range off the pinned packet instead. Absent ⇒ byte-identical prompts.
+  followUp?: FollowUp;
   // STATED INTENT beyond the PR body (cli.ts --intent): tracker/spec text, host-resolved. Same
   // reach as `directive`. Absent ⇒ no section anywhere.
   intent?: string;
@@ -576,6 +582,7 @@ export type ClaudeProducerOptions = Pick<
   | 'claudeConfig'
   | 'conventionsPath'
   | 'directive'
+  | 'followUp'
   | 'intent'
   | 'expectedHeadSha'
   | 'historyPacket'
@@ -639,6 +646,7 @@ export async function runClaudeProducer(opts: ClaudeProducerOptions): Promise<Cl
               : {}),
             ...(opts.conventionsPath ? { conventionsPath: opts.conventionsPath } : {}),
             ...(opts.directive ? { directive: opts.directive } : {}),
+            ...(opts.followUp ? { followUp: opts.followUp } : {}),
             ...(opts.intent ? { intent: opts.intent } : {}),
             diff: part.diff,
             headSha: opts.expectedHeadSha,
@@ -671,6 +679,7 @@ export async function runClaudeProducer(opts: ClaudeProducerOptions): Promise<Cl
         history: Boolean(opts.worktree) && hasHistory,
         parts: parts.length,
         schemaVersion: 1,
+        ...(opts.followUp ? { sinceSha: opts.followUp.sinceSha } : {}),
         worktree: opts.worktree ?? null,
       },
       parts.map((p) => ({ ...(parts.length > 1 ? { index: p.index } : {}), prompt: promptOf(p) })),
@@ -900,6 +909,8 @@ export interface IntegrationStageOptions {
   config: ResolvedVoiceConfig;
   conventionsPath?: string;
   directive?: string;
+  // Set on a follow-up run (./follow-up): the seat's prompt gets the clause.
+  followUp?: FollowUp;
   intent?: string;
   expectedHeadSha: string;
   historyPacket?: HistoryPacket;
@@ -938,6 +949,7 @@ export async function runIntegrationStage(opts: IntegrationStageOptions): Promis
     baseSha: opts.baseSha,
     ...(opts.conventionsPath ? { conventionsPath: opts.conventionsPath } : {}),
     ...(opts.directive ? { directive: opts.directive } : {}),
+    ...(opts.followUp ? { followUp: opts.followUp } : {}),
     ...(opts.intent ? { intent: opts.intent } : {}),
     headSha: opts.expectedHeadSha,
     history: historyPacketHasData(opts.historyPacket),

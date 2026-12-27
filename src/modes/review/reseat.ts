@@ -12,7 +12,8 @@ import { EVIDENCE_MANIFEST_FILE } from './evidence-manifest';
 import { type ChunkSeatRun, mergeChunkSeatRuns } from './chunk-merge';
 import { CHUNKS_TRAIL_FILE, type ChunksTrail, renderCoverageOverview } from './chunks';
 import { verdictCounts } from './gate';
-import { readGatePacketHeadSha } from './gate-hunks';
+import { RANGE_RESTRICTION } from './follow-up';
+import { readGatePacket, readGatePacketHeadSha } from './gate-hunks';
 import type { PrConversation } from './pr-conversation';
 import { readTrailJson } from './trail-io';
 import {
@@ -36,7 +37,8 @@ import { renderReviewMarkdown, storedToVoiceReview } from './self-contained';
 // were a two-voice review or re-billing everyone).
 
 export interface SplitPrompt {
-  // Recovered from the preamble's `git diff <base>...<head>` line; null when it had none.
+  // Recovered from the preamble's `git diff <base>...<head>` line; null when it had none, and on a
+  // follow-up run, whose line starts at the earlier head (the pinned gate packet records that one).
   baseSha: string | null;
   hadWorktree: boolean;
   // The pinned packet prompt — byte-identical to what every seat saw, minus the preamble. Meaningful
@@ -136,9 +138,10 @@ export function splitWorktreePrompt(prompt: string): SplitPrompt {
   // it and the truth. A version-tolerant bound, not a byte-exact anchor, because the offset is free
   // to drift release to release without this needing to move in lockstep.
   if (!named || named.index === undefined || named.index > 200) return unverified;
-  const base = tail.match(/git diff ([0-9a-f]{7,40})\.\.\.[0-9a-f]{7,40}/);
-  const baseSha = base ? base[1] : null;
-  const rebuilt = worktreePromptSuffix({ baseSha, headSha: named[2], worktree: named[1] });
+  const base = tail.match(/git diff ([0-9a-f]{7,40})\.\.\.[0-9a-f]{7,40}(.*)/);
+  const sinceSha = base && base[2] === RANGE_RESTRICTION ? base[1] : undefined;
+  const baseSha = base && !sinceSha ? base[1] : null;
+  const rebuilt = worktreePromptSuffix({ baseSha, headSha: named[2], ...(sinceSha ? { sinceSha } : {}), worktree: named[1] });
   // Byte-level proof: every other character of the preamble (the read-only clause, the untrusted-
   // instruction clause, the anchor line) has to be there, in order, at the very end. Failing it no
   // longer strands the run — it downgrades this split to a RECOVERED one (the header parsed, so the
@@ -255,6 +258,9 @@ export interface ReseatReady {
   headSha: string;
   // Each part's prompt split, in part order, when the seat's artifacts are in parts.
   partSplits?: SplitPrompt[];
+  // The follow-up run's earlier head, from the pinned gate packet: the diff in every pinned prompt
+  // starts there, so the re-rendered preamble must name it and never the PR base.
+  sinceSha?: string;
   split: SplitPrompt;
 }
 
@@ -355,7 +361,9 @@ export function checkReseat(
       partSplits.push(ps);
     }
   }
-  return { art, headSha, ...(partSplits ? { partSplits } : {}), split };
+  const packet = readGatePacket(baseDir, runId, headSha);
+  const sinceSha = packet.ok ? packet.sinceSha : undefined;
+  return { art, headSha, ...(partSplits ? { partSplits } : {}), ...(sinceSha ? { sinceSha } : {}), split };
 }
 
 // Why this run may NOT be reseated, in the exact words the caller should print — or null when it may.
@@ -590,6 +598,7 @@ async function reseatUnderLock(opts: ReseatOptions, pre: ReseatReady): Promise<R
   const log = opts.log ?? (() => {});
   const { baseDir, runId, seat } = opts;
   const { art, headSha, split } = pre;
+  const since = pre.sinceSha ? { sinceSha: pre.sinceSha } : {};
   const wt = opts.worktree;
   const qualified = Boolean(wt && opts.qualification?.qualified);
   const worktreePrompt =
@@ -598,6 +607,7 @@ async function reseatUnderLock(opts: ReseatOptions, pre: ReseatReady): Promise<R
         worktreePromptSuffix({
           baseSha: wt.baseSha ?? split.baseSha,
           headSha: wt.headSha,
+          ...since,
           worktree: wt.dir,
         })
       : undefined;
@@ -690,7 +700,7 @@ async function reseatUnderLock(opts: ReseatOptions, pre: ReseatReady): Promise<R
       const partWorktreePrompt =
         wt && qualified
           ? ps.packetPrompt +
-            worktreePromptSuffix({ baseSha: wt.baseSha ?? ps.baseSha, headSha: wt.headSha, worktree: wt.dir })
+            worktreePromptSuffix({ baseSha: wt.baseSha ?? ps.baseSha, headSha: wt.headSha, ...since, worktree: wt.dir })
           : undefined;
       const r = await runOnePart(part.packet, ps.packetPrompt, partWorktreePrompt, `c${part.index}`);
       log(
@@ -771,6 +781,7 @@ async function reseatUnderLock(opts: ReseatOptions, pre: ReseatReady): Promise<R
           // packet-mode retry overwrites it with the bare packet prompt. Without this the range the
           // dead attempt reviewed is gone from the trail entirely.
           baseSha: split.baseSha,
+          ...since,
           evidenceDowngraded,
           fallbackReason,
           outcome: review.terminalState,
@@ -915,7 +926,10 @@ export function rerenderOverview(baseDir: string, runId: string, headSha: string
     const trail = readTrailJson<ChunksTrail>(baseDir, runId, CHUNKS_TRAIL_FILE);
     if (!trail || !Array.isArray(trail.chunks)) return;
     const totalFiles = trail.chunks.reduce((n, c) => n + c.files.length, 0) + trail.omitted.length;
-    writeTrailFile(baseDir, runId, 'coverage-overview.md', renderCoverageOverview(trail, { ...(gateCounts ? { gateCounts } : {}), headSha, totalFiles }));
+    // The pinned packet is where a run says it was a follow-up (./follow-up).
+    const packet = readGatePacket(baseDir, runId, headSha);
+    const since = packet.ok && packet.sinceSha ? { sinceSha: packet.sinceSha } : {};
+    writeTrailFile(baseDir, runId, 'coverage-overview.md', renderCoverageOverview(trail, { ...(gateCounts ? { gateCounts } : {}), headSha, ...since, totalFiles }));
   } catch (e) {
     log(`reseat: coverage-overview.md could not be re-rendered (${(e as Error).message})`);
   }

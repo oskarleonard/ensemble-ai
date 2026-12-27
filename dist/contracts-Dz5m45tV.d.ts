@@ -1,4 +1,4 @@
-import { c as ReviewFinding, d as Severity, D as DocRef, e as ReviewPacket, P as PacketSection } from './types-k7pj9rp-.js';
+import { b as ReviewFinding, c as Severity, D as DocRef, e as ReviewPacket, P as PacketSection } from './types-Cw7nakAX.js';
 
 declare const REVIEW_PROFILES: readonly ["code", "security"];
 type ReviewProfile = (typeof REVIEW_PROFILES)[number];
@@ -55,6 +55,7 @@ interface PacketInput {
     diff: string;
     diffBudget?: number;
     directive?: string;
+    followUpClause?: string;
     intent?: string;
     objective: string;
     pr: number;

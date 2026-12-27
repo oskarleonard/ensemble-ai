@@ -11,6 +11,7 @@ import { type RunReviewOpts } from '../../reviewers/codex';
 
 import { isUsageLimitFailure } from './claude';
 import type { EvidenceClass } from './evidence';
+import { hostDemotionLabel, OUTSIDE_FOLLOW_UP_RANGE, sha7 } from './follow-up';
 import { execGit } from './git-exec';
 import type { GitRun } from './worktree';
 import { type ClusterInfo, clusterPostable, shareRaised } from './gate-dedup';
@@ -1019,6 +1020,9 @@ export function reconcileGateVerdicts(
     // absent ⇒ every scope is 'unknown' and nothing is demoted — the pre-v11 behavior.
     packetHunks?: ReadonlyMap<string, Hunk[]>;
     changedFiles?: ReadonlySet<string>;
+    // Set on a follow-up run (follow-up.ts): a file outside the range can be this PR's own earlier
+    // code, so the stored reason of a demotion must not call it "not caused by this PR".
+    sinceSha?: string;
   } = {}
 ): { records: GateVerdictRecord[]; warnings: string[] } {
   const gateEvidence: EvidenceClass = opts.gateEvidence ?? 'packet';
@@ -1157,7 +1161,7 @@ export function reconcileGateVerdicts(
     if (scope && scope.kind === 'pre-existing' && (e.verdict === 'agree' || e.verdict === 'partial')) {
       if (e.dependsOn && e.dependsOn !== 'none')
         warnings.push(
-          `gate: "dependsOn" on ${f.findingId} (${e.dependsOn.file}:${e.dependsOn.line}) resolves to no hunk of the pinned diff — demoted to pre-existing`
+          `gate: "dependsOn" on ${f.findingId} (${e.dependsOn.file}:${e.dependsOn.line}) resolves to no hunk of the pinned diff — demoted${opts.sinceSha ? `: ${OUTSIDE_FOLLOW_UP_RANGE}` : ' to pre-existing'}`
         );
       return {
         ...base,
@@ -1165,7 +1169,11 @@ export function reconcileGateVerdicts(
         downgradeReason: 'pre-existing',
         effectiveVerdict: 'unverified',
         rawVerdict,
-        reason: `pre-existing: the cited code is outside this diff and the gate named no hunk of the change it depends on — true at the head, not caused by this PR (a rebase or the base branch may already carry the fix) — ${e.reason || 'no reason given'}`,
+        reason: `${
+          opts.sinceSha
+            ? `${OUTSIDE_FOLLOW_UP_RANGE}: the cited code is not in the changes since ${sha7(opts.sinceSha)} and the gate named no hunk of them it depends on — it is from this pull request's earlier commits or from the base branch, which this run did not review`
+            : 'pre-existing: the cited code is outside this diff and the gate named no hunk of the change it depends on — true at the head, not caused by this PR (a rebase or the base branch may already carry the fix)'
+        } — ${e.reason || 'no reason given'}`,
         scope,
         ...(premise ? { premise } : {}),
       };
@@ -1523,7 +1531,7 @@ export function renderGateVerdicts(
     for (const r of records) {
       const where = evidenceRef(r.file, r.line, s);
       const dg = r.downgradeReason
-        ? `  (host: ${r.downgradeReason}${r.scope?.movedOnBase === true ? ' · the base already changed this file — a rebase picks it up' : ''})`
+        ? `  (host: ${hostDemotionLabel(r)}${r.scope?.movedOnBase === true ? ' · the base already changed this file — a rebase picks it up' : ''})`
         : r.scope?.movedOnBase === true
           ? '  (base already changed this file since the branch point)'
           : '';
@@ -1712,6 +1720,8 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
     log(`  · gate: pinned packet unusable (${packet.reason}) — verdicts cannot be grounded`);
   }
   const packetHunks = packet.ok ? parsePacketHunks(packet.diff) : new Map<string, Hunk[]>();
+  const followUp = packet.ok && packet.sinceSha ? { headSha: opts.expectedHeadSha, sinceSha: packet.sinceSha } : undefined;
+  if (followUp) log(`  · gate: follow-up run — judging only the changes since ${sha7(followUp.sinceSha)}`);
   // Tag only COMPLETED (ok) reviewers' findings. A cut-off / failed reviewer's findings are
   // untrusted — they are excluded from the exit gate (cli.ts `hasHighFinding` requires
   // terminalState === 'reviewed') and were never synthesized, so the gate must not launder
@@ -1765,6 +1775,7 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
     // The scope rule (trail v11) reads the same pinned facts the hunk resolver does.
     packetHunks,
     changedFiles,
+    ...(followUp ? { sinceSha: followUp.sinceSha } : {}),
     // "What this PR changes" is the pinned packet's `changedFiles` — EVERY path the change
     // touches, including files coverage omitted over the ceiling — not merely the hunks that fit
     // the packet: the lens reads the whole tree, and its two sites are verified verbatim at
@@ -1956,6 +1967,7 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
     // this diff" — worktree evidence only, where the rule applies (packet prompt unchanged).
     ...(opts.gateEvidence === 'worktree' ? { changedFiles } : {}),
     ...(opts.directive ? { directive: opts.directive } : {}),
+    ...(followUp ? { followUp } : {}),
     ...(opts.intent ? { intent: opts.intent } : {}),
     ...(hasRaisedInput(raisedContext) ? { raised: raisedContext } : {}),
     ...(opts.gateEvidence === 'worktree' && opts.conventionsPath ? { conventionsFile: opts.conventionsPath } : {}),

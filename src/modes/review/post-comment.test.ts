@@ -141,6 +141,29 @@ describe('postTargetFromSelection', () => {
 });
 
 describe('renderReviewComment', () => {
+  // The comment is public at once, and most readers stop at the title.
+  it('a follow-up run says so in the title and the first line, and changes nothing else', () => {
+    const whole = renderReviewComment(renderInput()).split('\n');
+    const follow = renderReviewComment(renderInput({ sinceSha: '1234567890abcdef' })).split('\n');
+    expect(whole[0]).toBe('## 🔭 ensemble-ai review — cross-vendor review');
+    expect(follow.slice(0, 4)).toEqual([
+      '## 🔭 ensemble-ai review — cross-vendor follow-up review of the changes since `1234567`, not the whole pull request',
+      '',
+      'Follow-up review at `abc1234`: only the changes since `1234567`, not the whole pull request.',
+      '',
+    ]);
+    expect(follow.slice(4)).toEqual(whole.slice(2));
+  });
+
+  it("a finding the host demoted on a follow-up run is not called pre-existing: it can be this pull request's own earlier code", () => {
+    const demoted = (reason: string) =>
+      renderReviewComment(
+        renderInput({ claudeLayer: claudeLayer({ gateVerdicts: [gateRecord({ downgradeReason: 'pre-existing', effectiveVerdict: 'unverified', reason })] }) })
+      );
+    expect(demoted('outside the follow-up range: the cited code is not in the changes since 1234567')).toContain('_(host: outside the follow-up range)_');
+    expect(demoted('pre-existing: the cited code is outside this diff')).toContain('_(host: pre-existing)_');
+  });
+
   it('renders the full comment: synthesis + gate verdicts + per-reviewer findings + footer', () => {
     const body = renderReviewComment(renderInput());
     // header + headline

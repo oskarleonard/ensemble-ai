@@ -761,6 +761,7 @@ function assembleCodePacket(input) {
     input.diff,
     Math.max(PACKET_BUDGETS.diff, input.diffBudget ?? 0)
   );
+  if (input.followUpClause) diff.after = input.followUpClause;
   sections.push(diff);
   if (input.surroundingFiles) {
     sections.push(
@@ -821,7 +822,9 @@ function assembleCodePacket(input) {
     )
   );
   return {
-    complete: diff.included && diff.body.length >= DIFF_USEFUL_FLOOR,
+    // The floor catches a diff that arrived cut. A one-line fix IS a whole follow-up range, so there
+    // any diff is enough: the floor would skip every core seat on the smallest fixes.
+    complete: diff.included && (Boolean(input.followUpClause) || diff.body.length >= DIFF_USEFUL_FLOOR),
     objective: input.objective,
     pr: input.pr,
     repo: input.repo,
@@ -977,11 +980,14 @@ function renderReviewPrompt(packet, profile = "code") {
   const body = packet.sections.map((s) => {
     const header = `## ${s.title}
 _(${s.note})_`;
-    return s.included ? `${header}
+    const text = s.included ? `${header}
 
 ${s.body}` : `${header}
 
 (not available)`;
+    return s.after ? `${text}
+
+${s.after}` : text;
   }).join("\n\n");
   const ask = [
     profile === "security" ? securityAsk() : CODE_ASK,
@@ -3569,6 +3575,100 @@ import { execFileSync as execFileSync4 } from "child_process";
 import fs13 from "fs";
 import nodePath from "path";
 
+// src/modes/review/follow-up.ts
+var sha7 = (sha) => sha.slice(0, 7);
+var OUTSIDE_FOLLOW_UP_RANGE = "outside the follow-up range";
+var hostDemotionLabel = (r) => r.downgradeReason === "pre-existing" && r.reason?.startsWith(OUTSIDE_FOLLOW_UP_RANGE) ? OUTSIDE_FOLLOW_UP_RANGE : r.downgradeReason ?? "";
+var followUpSentence = (head, sinceSha) => `Follow-up review at \`${head}\`: only the changes since \`${sha7(sinceSha)}\`, not the whole pull request.`;
+var SINCE_NEEDS_PR_URL = "--since needs a PR bound to a commit: pass the full PR URL (https://github.com/<owner>/<repo>/pull/<N>). A bare --pr <N>, --diff-file, stdin, --staged, --working-tree or a commit range has no PR head to compare with";
+function sinceFlagError(raw, combo = {}) {
+  if (combo.security) return "--since is a flag of `review` only";
+  if (!/^[0-9a-f]{7,40}$/i.test(raw)) return `--since takes the SHA of an earlier head of the PR, 7 to 40 hex characters (got "${raw}")`;
+  const seat = combo.holistic ? "--holistic" : combo.product ? "--product-docs" : null;
+  return seat ? `--since runs the code seats only: drop ${seat}, or drop --since for a full review` : null;
+}
+var COMPARE_RANGE_JQ = "{status, base: .base_commit.sha, parents: [.commits[] | (.parents | length)]}";
+function readCompareRange(text, since) {
+  const at = sha7(since);
+  let o;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return { error: `the compare answer since ${at} is not JSON` };
+  }
+  if (o.status === "identical") return { error: `nothing new since ${at}` };
+  if (o.status === "diverged" || o.status === "behind")
+    return {
+      error: `the history was rewritten since ${at} (compare status "${o.status}"), so a follow-up review cannot isolate the new commits; run a full review (without --since)`
+    };
+  if (o.status !== "ahead" || typeof o.base !== "string" || !Array.isArray(o.parents))
+    return { error: `the compare answer since ${at} is not one this version can read (status ${JSON.stringify(o.status ?? null)})` };
+  if (!o.base.startsWith(since.toLowerCase())) return { error: `the compare since ${at} resolved to another commit (${sha7(o.base)}); pass the full SHA` };
+  return { hasMerge: o.parents.some((n) => typeof n === "number" && n > 1), sinceSha: o.base };
+}
+function sectionPath(f) {
+  const header = f.raw.split(/^@@ /m, 1)[0];
+  if (!/^(?:---|\+\+\+|rename from|rename to) /m.test(header)) {
+    const sides = /^diff --git (.+)$/m.exec(header)?.[1] ?? "";
+    const middle = (sides.length - 1) / 2;
+    const [a, b] = [sides.slice(0, middle), sides.slice(middle + 1)];
+    if (a.startsWith("a/") && b === `b/${a.slice(2)}`) return b.slice(2).trim();
+  }
+  const quoted = /^\+\+\+ "b\/(.+)"$/m.exec(header) ?? /^--- "a\/(.+)"$/m.exec(header) ?? /^diff --git .+ "b\/(.+)"$/m.exec(header);
+  if (!quoted || /^(?:\+\+\+ b\/|rename to [^"])/m.test(header)) return f.path;
+  return `"${quoted[1]}"`;
+}
+var renamedFrom = (f) => /^rename from (.+)$/m.exec(f.raw)?.[1].trim();
+function restrictToPrFiles(rangeDiff, ...prDiffs) {
+  const touched = new Set(prDiffs.flatMap((d) => parseDiffFiles(d)).flatMap((f) => [sectionPath(f), renamedFrom(f)]));
+  const out = { diff: "", dropped: [], kept: [] };
+  for (const f of parseDiffFiles(rangeDiff)) {
+    const path24 = sectionPath(f);
+    if (path24 !== "unknown" && !touched.has(path24) && !touched.has(renamedFrom(f) ?? path24)) {
+      out.dropped.push(path24);
+      continue;
+    }
+    out.diff += f.raw;
+    out.kept.push(path24);
+  }
+  return out;
+}
+var RANGE_RESTRICTION = ", restricted to the files this pull request changes";
+function followUpClause(args) {
+  const skeleton = args.follows === "skeleton";
+  const merge = args.hasMerge ? `The range contains a merge of the base branch: ${skeleton ? "the skeleton" : "a hunk above"} can hold lines that came from
+the base and not from the author. Judge those lines only where the author's change depends on them.
+` : "";
+  return `## This is a FOLLOW-UP review of new commits
+
+The ${skeleton ? "skeleton" : "diff"} above is NOT the whole pull request. It holds only what changed between ${args.sinceSha}, an
+earlier head of this pull request that was already reviewed, and ${args.headSha}, in the files this pull
+request changes. Most of these commits are FIXES the author made in answer to review comments.
+The rest of the pull request is context, not the change under review.
+${merge}
+Fix commits are the least-reviewed code in a pull request. Review each changed hunk as NEW code,
+and answer these questions before ${skeleton ? '"What to look for"' : "the method"} below:
+- What did the fix WIDEN or NARROW? List what else now matches a widened condition (a broader error
+  class, a looser filter, a new early return), and what no longer reaches the code behind a
+  narrowed one.
+- What state ALREADY EXISTS? Rows, drafts, caches and queued messages written before this fix: does
+  the new code handle them, or only data created from now on?
+- Did the fix MOVE a read, a write or an external call? Check the new order: a read after a commit,
+  a provider call before a local check, a failure between two steps, a retry that runs a step twice.
+- Does the fix cover every SIBLING? The same defect in the other route, handler, form, role or client.
+- Is the fix TESTED? Name the test that fails when the fix is reverted, and each new branch no test runs.
+- Did the fix make a comment, a doc, the API description or the pull request description FALSE?
+
+Report only defects in the changed lines or caused by them. Do not re-review the unchanged parts of
+the pull request.`;
+}
+function followUpGateNote(args) {
+  return `FOLLOW-UP RUN: this run reviewed only the changes between ${args.sinceSha} and ${args.headSha}. "The diff" in every
+rule below means that range. A finding on pull request code outside it is out of scope for this
+run${args.evidence === "worktree" ? " unless a changed hunk causes it: then it names that hunk in dependsOn." : "."}`;
+}
+var FOLLOW_UP_NO_RECEIPT = "a follow-up review (--since) saw only the new commits, so it cannot answer for the whole pull request";
+
 // src/modes/review/chunks.ts
 var DEFAULT_MAX_CHUNKS = 8;
 function areaAt(path24, depth) {
@@ -4148,9 +4248,39 @@ function persistGatePacket(baseDir, runId, input) {
     ...input.changedFiles ? { changedFiles: [...input.changedFiles] } : {},
     diff: input.diff,
     headSha: input.headSha,
-    schemaVersion: GATE_PACKET_SCHEMA_VERSION
+    schemaVersion: GATE_PACKET_SCHEMA_VERSION,
+    ...input.sinceSha ? { sinceSha: input.sinceSha } : {}
   };
   writeTrailFile(baseDir, runId, "packet.gate.json", JSON.stringify(packet, null, 2));
+}
+function bodyIndexForLine(hunk, line, side) {
+  let newLine = hunk.newStart;
+  let oldLine = hunk.oldStart;
+  for (let i = 0; i < hunk.body.length; i++) {
+    const l = hunk.body[i];
+    const isAdd = l.startsWith("+");
+    const isDel = l.startsWith("-");
+    if (side === "new" && !isDel && newLine === line) return i;
+    if (side === "old" && !isAdd && oldLine === line) return i;
+    if (!isDel) newLine++;
+    if (!isAdd) oldLine++;
+  }
+  return -1;
+}
+function resolveFindingHunk(hunks, line) {
+  for (const h of hunks) {
+    if (h.newCount > 0 && line >= h.newStart && line < h.newStart + h.newCount) {
+      const idx = bodyIndexForLine(h, line, "new");
+      return idx >= 0 ? { bodyIndex: idx, hunk: h } : null;
+    }
+  }
+  for (const h of hunks) {
+    if (h.newCount === 0 && line >= h.oldStart && line < h.oldStart + h.oldCount) {
+      const idx = bodyIndexForLine(h, line, "old");
+      return idx >= 0 ? { bodyIndex: idx, hunk: h } : null;
+    }
+  }
+  return null;
 }
 
 // src/modes/review/worktree.ts
@@ -4274,8 +4404,9 @@ ${args.headSha}). It is NOT your working directory \u2014 ${args.reach} by ABSOL
 directory, with Read, Grep, and Glob.`;
 }
 function materializedDiffClause(args) {
+  const range = `\`git diff ${args.sinceSha ?? args.baseSha}...${args.headSha}\`${args.sinceSha ? RANGE_RESTRICTION : ""}`;
   if (args.scope) {
-    return `The change under review is \`git diff ${args.baseSha}...${args.headSha}\`. It is larger than one
+    return `The change under review is ${range}. It is larger than one
 packet, so it is handed over in PARTS: the scope note says which changed files' hunks are
 materialized below and which are not. Every file the note lists is changed by this PR \u2014 read the
 ones whose hunks are not below in the checkout at ${args.headSha} rather than assuming they are
@@ -4287,7 +4418,7 @@ ${args.scope}
 ${args.diff}
 \`\`\``;
   }
-  return `The change under review is exactly \`git diff ${args.baseSha}...${args.headSha}\`, already
+  return `The change under review is exactly ${range}, already
 materialized for you:
 
 \`\`\`diff
@@ -5946,7 +6077,9 @@ You have NO shell and NO network: there is no Bash tool, so do not try to run \`
 ${readOnlyWorktreeClause({ headSha: args.headSha, reach: "reach every file", worktree: args.worktree })} Read any file there for whole-project context: a finding may
 cite an UNCHANGED file (a reinvented utility, a convention the diff drifts from).
 
-${materializedDiffClause({ baseSha: args.baseSha, diff: args.diff, headSha: args.headSha, ...args.scope ? { scope: args.scope } : {} })}${ci}${args.directive ? directiveClause(args.directive) : ""}${args.intent ? intentClause(args.intent) : ""}
+${materializedDiffClause({ baseSha: args.baseSha, diff: args.diff, headSha: args.headSha, ...args.scope ? { scope: args.scope } : {}, ...args.followUp ? { sinceSha: args.followUp.sinceSha } : {} })}${args.followUp ? `
+
+${followUpClause({ ...args.followUp, headSha: args.headSha })}` : ""}${ci}${args.directive ? directiveClause(args.directive) : ""}${args.intent ? intentClause(args.intent) : ""}
 
 ${UNTRUSTED_INSTRUCTIONS_CLAUSE}${companionsClause()}${history}
 
@@ -6865,8 +6998,11 @@ function effectiveSeverity(r) {
 function bySeverityThenId(a, b) {
   return SEVERITIES.indexOf(effectiveSeverity(a)) - SEVERITIES.indexOf(effectiveSeverity(b)) || (a.findingId < b.findingId ? -1 : a.findingId > b.findingId ? 1 : 0);
 }
-function anchorable(r) {
-  return r.anchorSide === "new" && typeof r.line === "number";
+function anchorable(r, prHunks) {
+  if (r.anchorSide !== "new" || typeof r.line !== "number") return false;
+  if (!prHunks) return true;
+  const at = resolveFindingHunk(prHunks.get(r.file) ?? [], r.line);
+  return at !== null && at.hunk.newCount > 0;
 }
 function planPlacement(records, opts) {
   const verified = records.filter((r) => r.postableStatus === "postable" && r.postableBody).filter((r) => !r.cluster || r.cluster.primary).sort(bySeverityThenId);
@@ -6876,7 +7012,7 @@ function planPlacement(records, opts) {
   for (const r of postable) {
     if (suggestionOf.size >= opts.posture.suggestionCap) break;
     const s = r.postableSuggestion;
-    if (!s || !anchorable(r)) continue;
+    if (!s || !anchorable(r, opts.prHunks)) continue;
     if (s.replacement.split("\n").length > opts.posture.maxSuggestionLines) continue;
     if (containsFenceLine(s.replacement)) continue;
     suggestionOf.set(r.findingId, s);
@@ -6894,7 +7030,7 @@ function planPlacement(records, opts) {
       quality.push(r);
       continue;
     }
-    if (anchorable(r) && meetsInlineFloor(effectiveSeverity(r), opts.posture.inlineSeverityFloor)) {
+    if (anchorable(r, opts.prHunks) && meetsInlineFloor(effectiveSeverity(r), opts.posture.inlineSeverityFloor)) {
       inline.push({ record: r, suggestion: null });
     } else {
       unanchored.push(r);
@@ -6987,7 +7123,7 @@ function renderSummaryBody(input) {
     "## \u{1F52D} ensemble-ai \u2014 cross-vendor review",
     STAGE_MARKER,
     "",
-    `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.`,
+    input.sinceSha ? `${followUpSentence(headSha, input.sinceSha)} By ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.` : `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.`,
     "",
     `- **${bugs}** verified bug(s) commented inline`,
     ...docs > 0 ? [`- **${docs}** wrong doc(s) or comment(s), commented inline`] : [],
@@ -7399,8 +7535,9 @@ function sandboxProfilesFor(quals) {
 }
 var WORKTREE_SUFFIX_HEADER = "## Whole-project evidence \u2014 you are running inside the project";
 function worktreePromptSuffix(args) {
-  const range = args.baseSha ? `
-The change under review is exactly: git diff ${args.baseSha}...${args.headSha}` : "";
+  const from = args.sinceSha ?? args.baseSha;
+  const range = from ? `
+The change under review is exactly: git diff ${from}...${args.headSha}${args.sinceSha ? RANGE_RESTRICTION : ""}` : "";
   return `
 
 ${WORKTREE_SUFFIX_HEADER}
@@ -7953,6 +8090,7 @@ async function runReviewMode(opts) {
       // the coverage listing and the bytes the seats see cannot disagree.
       diffBudget: ceilingBytes,
       directive: opts.directive,
+      ...opts.followUp ? { followUpClause: followUpClause({ ...opts.followUp, headSha: acquired.headSha }) } : {},
       ...opts.intent ? { intent: opts.intent } : {},
       objective,
       pr: 0,
@@ -7987,7 +8125,8 @@ async function runReviewMode(opts) {
     persistGatePacket(opts.out, opts.runId, {
       changedFiles: acquired.coverage.files.map((f) => f.path).filter((p) => p && p !== "unknown"),
       diff: pinnedDiff,
-      headSha: acquired.headSha
+      headSha: acquired.headSha,
+      ...opts.followUp ? { sinceSha: opts.followUp.sinceSha } : {}
     });
   } catch {
   }
@@ -8016,7 +8155,7 @@ async function runReviewMode(opts) {
   log(
     reviewers.length > 0 ? `Running ${reviewers.length} reviewer(s): ${reviewers.join(", ")}\u2026` : "Running 0 core reviewer(s) \u2014 claude-only: the Opus reviewer, the lens (when requested) and the gate are the reviewers of record; no cross-vendor receipt will qualify"
   );
-  const worktreePrompts = wt ? prompts.map((p) => p + worktreePromptSuffix({ baseSha: wt.baseSha, headSha: wt.headSha, worktree: wt.dir })) : void 0;
+  const worktreePrompts = wt ? prompts.map((p) => p + worktreePromptSuffix({ baseSha: wt.baseSha, headSha: wt.headSha, ...opts.followUp ? { sinceSha: opts.followUp.sinceSha } : {}, worktree: wt.dir })) : void 0;
   if (wt) {
     log(`Worktree evidence: ${wt.dir} (detached at ${wt.headSha.slice(0, 12)})`);
   }
@@ -8175,13 +8314,14 @@ async function runReviewMode(opts) {
     runId: opts.runId,
     sandboxProfiles
   });
-  if (built.ok && built.receipt) {
+  const noReceipt = opts.followUp ? FOLLOW_UP_NO_RECEIPT : built.error;
+  if (!opts.followUp && built.ok && built.receipt) {
     const store = opts.receiptStore ?? defaultReceiptStore();
     log("Receipt qualified by the core \u2014 deferred to the full-roster gate.");
     return { acquired, blocked: false, conventionManifest, ...conventionsPath ? { conventionsPath } : {}, depSurface, evidence, ...lensHandoff ? { lensHandoff } : {}, parts, pinnedDiff, prompt, receiptCandidate: built.receipt, receiptStore: store, reviews, secretScan, ...skeleton ? { skeleton } : {} };
   }
-  log(`No receipt \u2014 ${built.error}`);
-  return { acquired, blocked: false, conventionManifest, ...conventionsPath ? { conventionsPath } : {}, depSurface, evidence, ...lensHandoff ? { lensHandoff } : {}, parts, pinnedDiff, prompt, receiptError: built.error, reviews, secretScan, ...skeleton ? { skeleton } : {} };
+  log(`No receipt \u2014 ${noReceipt}`);
+  return { acquired, blocked: false, conventionManifest, ...conventionsPath ? { conventionsPath } : {}, depSurface, evidence, ...lensHandoff ? { lensHandoff } : {}, parts, pinnedDiff, prompt, receiptError: noReceipt, reviews, secretScan, ...skeleton ? { skeleton } : {} };
 }
 
 // src/modes/review/evidence-manifest.ts
@@ -8208,7 +8348,8 @@ function buildEvidenceManifest(args) {
     realizedEvidence: args.realizedEvidence,
     sandboxProfiles: args.sandboxProfiles,
     schemaVersion: EVIDENCE_MANIFEST_SCHEMA_VERSION,
-    scopeNote: SCOPE_NOTE
+    scopeNote: SCOPE_NOTE,
+    ...args.sinceSha ? { sinceSha: args.sinceSha } : {}
   };
 }
 function writeEvidenceManifest(baseDir, runId, manifest) {
@@ -8279,6 +8420,7 @@ function parseReviewSummaries(text) {
   return Array.isArray(parsed) ? parsed : [];
 }
 var FOREIGN_PENDING = (t) => `you already have an unsubmitted PENDING review on ${t.owner}/${t.repo}#${t.pr} that ensemble-ai did not create. GitHub allows only one pending review per user per PR. Submit or discard it on GitHub, then re-run \u2014 refusing to touch a review you wrote by hand.`;
+var KEPT_PENDING = (t) => `an unsubmitted ensemble-ai PENDING review is already on ${t.owner}/${t.repo}#${t.pr}, and this follow-up review covers only the new commits, so it does not replace it. Submit or discard that review on GitHub, then stage again.`;
 function stageReview(payload, target, deps) {
   const log = deps.log ?? (() => {
   });
@@ -8314,6 +8456,9 @@ function stageReview(payload, target, deps) {
     return { error: FOREIGN_PENDING(target), kind: "foreign-pending", ok: false };
   }
   let replaced = false;
+  if (pending.kind === "ours" && deps.keepOurPending) {
+    return { error: KEPT_PENDING(target), kind: "kept-pending", ok: false };
+  }
   if (pending.kind === "ours") {
     const del = run(["api", "--method", "DELETE", apiPath(target, `/reviews/${pending.id}`)]);
     if (!del.ok) {
@@ -9735,6 +9880,7 @@ export {
   CODEX_SANDBOX_PROFILE,
   CODEX_STDIN_BANNER,
   COLD_PEER_ROLE,
+  COMPARE_RANGE_JQ,
   CONFIDENCES,
   CONVENTIONS_INLINE_MAX,
   CONVENTIONS_IN_TREE_DIR,
@@ -9760,6 +9906,7 @@ export {
   EVIDENCE_SEATS,
   FILE_CONTEXT_BUDGET,
   FINDINGS_INSTRUCTIONS,
+  FOLLOW_UP_NO_RECEIPT,
   GROK_CLI_SANDBOX,
   GROK_INACTIVITY_TIMEOUT_MS,
   GROK_LOGIN_EXPIRY_FAIL_PREFIX,
@@ -9788,6 +9935,7 @@ export {
   MODES,
   MODE_ALIASES,
   OPERATOR_REVIEW_METHOD,
+  OUTSIDE_FOLLOW_UP_RANGE,
   PACKET_BUDGETS,
   POLICY_VERSIONS,
   POLICY_VERSION_EVIDENCE,
@@ -9800,6 +9948,7 @@ export {
   QUALITY_LENS,
   RAISED_CONTRACT,
   RAISED_QUOTE_MIN,
+  RANGE_RESTRICTION,
   REACH_SIZES,
   REACH_TEXT_CAP,
   REPO_CONVENTIONS_CONFIG,
@@ -9819,6 +9968,7 @@ export {
   SEVERITIES,
   SEVERITY_LABEL,
   SEVERITY_ORDER,
+  SINCE_NEEDS_PR_URL,
   SKELETON_TRAIL_FILE,
   STAGE_MARKER,
   STREAM_CUT_EVENT,
@@ -9913,6 +10063,9 @@ export {
   findQuoteSpan,
   findQuoteSpans,
   findingTrailer,
+  followUpClause,
+  followUpGateNote,
+  followUpSentence,
   formatEvidenceShortfall,
   fsConventionReader,
   gatherConventions,
@@ -9928,6 +10081,7 @@ export {
   hasRaisedInput,
   holisticCapWasLifted,
   homeReadDenyRules,
+  hostDemotionLabel,
   intentClause,
   isCommitSha,
   isConventionsDoc,
@@ -10008,6 +10162,7 @@ export {
   pickSynthesizer,
   planPlacement,
   proxyEnv,
+  readCompareRange,
   readConventionsLayout,
   readDepthOf,
   readEnsembleConfig,
@@ -10057,6 +10212,7 @@ export {
   resolveReviewSandbox,
   resolveReviewer,
   resolveVoicesSeat,
+  restrictToPrFiles,
   reviewDir,
   reviewMethod,
   reviewerVisibleDiff,
@@ -10083,6 +10239,8 @@ export {
   setContextBudget,
   severityAtLeast,
   sha256Hex,
+  sha7,
+  sinceFlagError,
   stageReview,
   startEgressProxy,
   stripAgentInstructions,

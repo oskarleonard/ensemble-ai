@@ -11,9 +11,10 @@ import type { ReviewerConfig, ReviewPacket } from '../../core/types';
 import type { ResolvedVoiceConfig } from '../brainstorm/types';
 import type { VoiceRunResult } from '../brainstorm/voices';
 
+import { RANGE_RESTRICTION } from './follow-up';
 import { persistGatePacket } from './gate-hunks';
 import type { RegateOptions, RegateResult } from './regate';
-import { readSeatArtifacts, ReseatLockedError, reseatRefusal, runReseat, splitWorktreePrompt } from './reseat';
+import { readSeatArtifacts, rerenderOverview, ReseatLockedError, reseatRefusal, runReseat, splitWorktreePrompt } from './reseat';
 import {
   qualifyGrokSeat,
   WORKTREE_SUFFIX_HEADER,
@@ -40,6 +41,7 @@ const PINNED = 'PINNED PROMPT\n';
 const BASE = 'b'.repeat(40);
 const HEAD = 'c'.repeat(40);
 const ATTACKER_BASE = '9'.repeat(40);
+const SINCE = 'e'.repeat(40);
 
 // A packet prompt whose BODY quotes the worktree preamble verbatim — exactly what a PR description
 // can put into `prompt.<seat>.md`, since the packet embeds section bodies raw. It ends with "\n",
@@ -91,6 +93,11 @@ describe('splitWorktreePrompt — recover the pinned packet prompt from a persis
     expect(split.packetPrompt).toBe(PINNED);
     expect(split.hadWorktree).toBe(true);
     expect(split.baseSha).toBe(BASE);
+  });
+
+  it('a follow-up preamble is proven too, and its earlier head is not taken for the PR base', () => {
+    const prompt = 'P\n' + worktreePromptSuffix({ baseSha: BASE, headSha: HEAD, sinceSha: SINCE, worktree: '/tmp/w' });
+    expect(splitWorktreePrompt(prompt)).toEqual({ baseSha: null, hadWorktree: true, packetPrompt: 'P\n', preambleHeadSha: HEAD, unverifiedTail: false });
   });
 
   it('a preamble with no base range yields baseSha null', () => {
@@ -513,6 +520,29 @@ describe('runReseat — re-run the dead seat on the pinned packet, then regate t
     const synth = JSON.parse(fs.readFileSync(path.join(reviewDir(base, runId), 'claude-synthesis.json'), 'utf8')) as { reseats: Array<Record<string, unknown>> };
     expect('preambleRerendered' in synth.reseats[0]).toBe(false);
     expect(logs.some((l) => l.includes('written by another engine version'))).toBe(false);
+  });
+
+  // A reseat rebuilds no diff either: the pinned packet prompt holds the follow-up range, so the fresh
+  // preamble names that range, whatever base the new worktree was opened at.
+  it.each([
+    ['whose dead attempt ran in the project', PINNED + worktreePromptSuffix({ baseSha: BASE, headSha: RUN_HEAD, sinceSha: SINCE, worktree: '/tmp/reaped' }), null],
+    ['whose dead attempt ran on the packet', PINNED, BASE],
+  ])('a follow-up run %s: the fresh preamble names the pinned range, never the PR base', async (_name, prompt, wtBase) => {
+    const { base, runId } = seedRun(prompt);
+    persistGatePacket(base, runId, { diff: GATE_DIFF, headSha: RUN_HEAD, sinceSha: SINCE });
+    const seen: string[] = [];
+    const logs: string[] = [];
+    await runReseat({
+      adapter: async (p) => (seen.push(p), { ok: true, raw: SEAT_REPLY, stderrTail: '', timedOut: false }),
+      baseDir: base, gateConfig: GATE_CFG, gateRun: gateOk, log: (m) => logs.push(m), qualification: qualifyGrokSeat('ensemble-review'),
+      reviewer: GROK, runId, seat: 'grok', worktree: { baseSha: wtBase, dir: '/tmp/fresh', headSha: RUN_HEAD },
+    });
+    expect(seen[0]).toBe(PINNED + worktreePromptSuffix({ baseSha: null, headSha: RUN_HEAD, sinceSha: SINCE, worktree: '/tmp/fresh' }));
+    expect(seen[0]).toContain(`git diff ${SINCE}...${RUN_HEAD}${RANGE_RESTRICTION}`);
+    expect(seen[0]).not.toContain(BASE);
+    expect(logs.some((l) => l.includes('written by another engine version'))).toBe(false);
+    const synth = JSON.parse(fs.readFileSync(path.join(reviewDir(base, runId), 'claude-synthesis.json'), 'utf8')) as { reseats: Array<Record<string, unknown>> };
+    expect(synth.reseats[0]).toMatchObject({ baseSha: null, sinceSha: SINCE });
   });
 
   it('carries the seat egress denials out AND appends them to the trail, never replacing prior ones', async () => {
@@ -961,6 +991,29 @@ describe('runReseat — a seat whose run was in parts is retried part by part an
     expect(art.parts?.map((p) => [p.index, p.label, p.prompt])).toEqual([[1, 'backend', 'PART 1 PROMPT\n'], [2, 'web', 'PART 2 PROMPT\n']]);
     fs.rmSync(path.join(reviewDir(base, runId), 'prompt.grok.c2.md'));
     expect(readSeatArtifacts(base, runId, 'grok')).toEqual({ error: expect.stringContaining('prompt.grok.c2.md') });
+  });
+
+  it('a re-rendered overview of a follow-up run still says it is one, from the pinned packet', () => {
+    const { base, runId } = seedPartsRun();
+    const overview = (): string => {
+      rerenderOverview(base, runId, RUN_HEAD, undefined, () => {});
+      return fs.readFileSync(path.join(reviewDir(base, runId), 'coverage-overview.md'), 'utf8');
+    };
+    expect(overview()).not.toContain('Follow-up');
+    persistGatePacket(base, runId, { diff: GATE_DIFF, headSha: RUN_HEAD, sinceSha: SINCE });
+    expect(overview()).toContain(`only the changes since \`${SINCE.slice(0, 7)}\`, not the whole pull request`);
+  });
+
+  it("a follow-up run in parts: the re-run part's preamble names the pinned range, never the PR base", async () => {
+    const { base, runId } = seedPartsRun();
+    persistGatePacket(base, runId, { diff: GATE_DIFF, headSha: RUN_HEAD, sinceSha: SINCE });
+    const prompts: string[] = [];
+    await runReseat({
+      adapter: async (p) => (prompts.push(p), { ok: false, raw: null, stderrTail: 'still dead', timedOut: false }),
+      baseDir: base, gateConfig: GATE_CFG, qualification: qualifyGrokSeat('ensemble-review'), regate: async () => REGATE_OK, reviewer: GROK, runId, seat: 'grok',
+      worktree: { baseSha: BASE, dir: '/tmp/fresh', headSha: RUN_HEAD },
+    });
+    expect(prompts).toEqual(['PART 2 PROMPT\n' + worktreePromptSuffix({ baseSha: null, headSha: RUN_HEAD, sinceSha: SINCE, worktree: '/tmp/fresh' })]);
   });
 
   it('re-runs ONLY the failed part, reuses the surviving one, merges, records the heal, and regates the union', async () => {

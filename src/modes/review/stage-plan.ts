@@ -2,6 +2,8 @@ import { SEVERITIES, type Severity } from '../../core/types';
 import { scrubControl } from '../../core/sanitize';
 
 import type { GateVerdictRecord } from './gate';
+import { followUpSentence } from './follow-up';
+import { type Hunk, resolveFindingHunk } from './gate-hunks';
 import { containsFenceLine, type PostableSuggestion } from './gate-postable';
 import { meetsInlineFloor, type PostingPosture } from './posting-config';
 import { linkableUrl } from './pr-conversation';
@@ -180,15 +182,23 @@ function bySeverityThenId(a: GateVerdictRecord, b: GateVerdictRecord): number {
 // 422-ing the review. (Posting it inline with `side: 'LEFT'` is what GitHub supports and is the
 // natural follow-up; it is not done here because nothing in this session can prove the LEFT
 // anchor against the live API, and a wrong side is the same 422 we are fixing.)
-function anchorable(r: GateVerdictRecord): boolean {
-  return r.anchorSide === 'new' && typeof r.line === 'number';
+//
+// `prHunks` is the PR's OWN diff, passed on a follow-up run (./follow-up) and nowhere else: there the
+// cite was resolved against `since...head`, and GitHub takes a comment only on a line of `base...head`.
+// The two differ on a line the new commits put back to the base's content, and on one a base merge
+// brought in. Such a finding goes to the summary body, like every other cite GitHub would refuse.
+function anchorable(r: GateVerdictRecord, prHunks?: ReadonlyMap<string, Hunk[]>): boolean {
+  if (r.anchorSide !== 'new' || typeof r.line !== 'number') return false;
+  if (!prHunks) return true;
+  const at = resolveFindingHunk(prHunks.get(r.file) ?? [], r.line);
+  return at !== null && at.hunk.newCount > 0;
 }
 
 // Decide where each postable finding lands. Only the CLUSTER PRIMARY posts — the corroborating
 // duplicates stay in the trail and lend their count to "flagged by N of M".
 export function planPlacement(
   records: GateVerdictRecord[],
-  opts: { posture: PostingPosture; reviewersRun: number }
+  opts: { posture: PostingPosture; prHunks?: ReadonlyMap<string, Hunk[]>; reviewersRun: number }
 ): StagePlan {
   const verified = records
     .filter((r) => r.postableStatus === 'postable' && r.postableBody)
@@ -208,7 +218,7 @@ export function planPlacement(
   for (const r of postable) {
     if (suggestionOf.size >= opts.posture.suggestionCap) break;
     const s = r.postableSuggestion;
-    if (!s || !anchorable(r)) continue;
+    if (!s || !anchorable(r, opts.prHunks)) continue;
     if (s.replacement.split('\n').length > opts.posture.maxSuggestionLines) continue;
     // Re-check the fence here, not only in the gate: these records arrive off a durable trail
     // artifact (or a hand-built one, via the exported library API), so nothing guarantees they went
@@ -234,7 +244,7 @@ export function planPlacement(
     // A verified bug, or a doc this diff made false (`docs`, placed like a bug): inline when it is
     // anchorable AND clears the consumer's severity floor. Otherwise it still posts — in the summary — because dropping a verified bug is never the
     // conservative choice.
-    if (anchorable(r) && meetsInlineFloor(effectiveSeverity(r), opts.posture.inlineSeverityFloor)) {
+    if (anchorable(r, opts.prHunks) && meetsInlineFloor(effectiveSeverity(r), opts.posture.inlineSeverityFloor)) {
       inline.push({ record: r, suggestion: null });
     } else {
       unanchored.push(r);
@@ -351,6 +361,9 @@ export interface SummaryBodyInput {
   headSha: string;
   plan: StagePlan;
   reviewerIds: string[];
+  // The follow-up run's earlier head (./follow-up). The first line then says the review covers only
+  // the commits after it: an author must not read a follow-up as a review of the whole pull request.
+  sinceSha?: string;
 }
 
 // The review SUMMARY body. Always rendered — a zero-bug run still stages a review carrying only
@@ -367,7 +380,9 @@ export function renderSummaryBody(input: SummaryBodyInput): string {
     '## 🔭 ensemble-ai — cross-vendor review',
     STAGE_MARKER,
     '',
-    `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(', ')}.`,
+    input.sinceSha
+      ? `${followUpSentence(headSha, input.sinceSha)} By ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(', ')}.`
+      : `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(', ')}.`,
     '',
     `- **${bugs}** verified bug(s) commented inline`,
     ...(docs > 0 ? [`- **${docs}** wrong doc(s) or comment(s), commented inline`] : []),

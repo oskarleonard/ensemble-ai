@@ -115,9 +115,10 @@ export function renderReviewPrompt(
   const body = packet.sections
     .map((s) => {
       const header = `## ${s.title}\n_(${s.note})_`;
-      return s.included
+      const text = s.included
         ? `${header}\n\n${s.body}`
         : `${header}\n\n(not available)`;
+      return s.after ? `${text}\n\n${s.after}` : text;
     })
     .join('\n\n');
 
