@@ -613,6 +613,28 @@ describe('a finding already raised on the PR is listed with its link, never a se
   });
 });
 
+describe('class tests is placed like a bug and counted as what it is', () => {
+  it('goes inline, on its own summary line, after the docs line', () => {
+    const p = plan([rec({ findingId: 'codex#1' }), rec({ findingId: 'grok#1', postableClass: 'docs' }), rec({ findingId: 'claude#1', postableClass: 'tests' })]);
+    expect(p.inline.map((i) => i.record.findingId).sort()).toEqual(['claude#1', 'codex#1', 'grok#1']);
+    const b = renderSummaryBody({ headSha: 'abc', plan: p, reviewerIds: ['codex'] });
+    expect(b).toContain(
+      '- **1** verified bug(s) commented inline\n- **1** wrong doc(s) or comment(s), commented inline\n- **1** test gap(s), commented inline\n'
+    );
+  });
+
+  it('adds no line to a review without one', () => {
+    const b = renderSummaryBody({ headSha: 'abc', plan: plan([rec({ findingId: 'codex#1' })]), reviewerIds: ['codex'] });
+    expect(b).not.toContain('test gap');
+  });
+
+  it('obeys the severity floor, exactly as a bug does', () => {
+    const p = plan([rec({ findingId: 'a#1', postableClass: 'tests', severity: 'low' })], resolvePosture({ inlineSeverityFloor: 'medium' }));
+    expect(p.inline).toEqual([]);
+    expect(p.unanchored.map((r) => r.findingId)).toEqual(['a#1']);
+  });
+});
+
 describe('class docs is placed like a bug and counted as what it is', () => {
   it('goes inline, and the summary does not call it a bug', () => {
     const p = plan([rec({ findingId: 'codex#1' }), rec({ findingId: 'grok#1', postableClass: 'docs' })]);

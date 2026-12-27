@@ -240,7 +240,9 @@ export const GATE_ENVELOPE_SCHEMA_VERSION = 1;
 // reason, the postable class `docs`, `settlement.control` (did the base show the same result?), and
 // the reason prefix `manual-test:`. Additive like v5-v13, and a v13 record is a valid v14 record: only
 // the `dependency-code` downgrade moves a verdict, and nothing moves a severity or the exit gate.
-export const GATE_TRAIL_SCHEMA_VERSION = 14;
+// v15: the postable class `tests` (gate-postable.ts). Additive: a v14 record is a valid v15 record,
+// and no verdict, severity or exit gate moves.
+export const GATE_TRAIL_SCHEMA_VERSION = 15;
 
 const REASON_CAP = 700;
 const CITATION_CAP = 500;

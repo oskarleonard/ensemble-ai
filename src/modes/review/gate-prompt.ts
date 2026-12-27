@@ -353,7 +353,9 @@ The verdict decides what (if anything) gets posted to the PR, so it must be POST
 - "class" (agree/partial): where this belongs on someone else's pull request. "bug" = a correctness
   or security DEFECT — it earns an inline comment. "docs" = a doc, comment, diagram or changelog in
   this repo that the diff makes FALSE (it states what the code no longer does), or one the diff adds
-  that is wrong — inline too. "quality" = a structural simplification (dead branch, narrower scope, a
+  that is wrong — inline too. "tests" = a behaviour or branch the diff ADDS that no test executes, or
+  a test that cannot fail (it still passes with the change reverted) — inline too. Its defect is in
+  the tests, not in what a user hits, so it is never "bug". "quality" = a structural simplification (dead branch, narrower scope, a
   reinvented utility), and also a MISSING doc or doc style — real, but it rides a collapsed summary
   section, never inline prose. Default when you omit it: "bug".
 - "kernel" (optional, partial ONLY): when the claims you VERIFIED — the body minus your ops —

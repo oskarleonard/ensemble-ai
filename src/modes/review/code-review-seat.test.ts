@@ -35,7 +35,7 @@ describe('the one Claude producer — /code-review methodology seat', () => {
     expect(prompt).toContain('SELF-CHECK every candidate finding');
   });
 
-  it('runs the six miss-class hunts human reviewers proved seats skip (incidents 2026-08-10, 2026-09-02, 2026-10-14)', () => {
+  it('runs the six incident hunts human reviewers proved seats skip (incidents 2026-08-10, 2026-09-02, 2026-10-14)', () => {
     // incident 2026-10-14: one shared OpenAPI 404 description edited in place — 139 operations
     // reference it, 4 of them admin-key where the new text is false; no seat asked who uses it.
     expect(prompt).toContain('SHARED-DEFINITION BLAST RADIUS');
@@ -91,6 +91,27 @@ describe('the one Claude producer — /code-review methodology seat', () => {
   it('calibrates the quality lens: structural only, NEVER style/naming nits', () => {
     expect(prompt).toMatch(/NEVER report style, naming, formatting/);
     expect(prompt).toMatch(/reinvented utilities/);
+  });
+
+  // Measured 2026-12-27: missing tests and statements a change made false were the two largest groups
+  // of points human reviewers raised after a run. Each hunt reports a list under one finding.
+  it('runs the two list hunts: untested new branches per package, stale statements per document', () => {
+    expect(prompt).toContain('Eight hunts reviews are known to skip');
+    expect(prompt).toContain('UNTESTED NEW BRANCH');
+    expect(prompt).toMatch(/name the\s+test that EXECUTES it/);
+    expect(prompt).toMatch(/ONE finding per package,\s+each branch with its file:line/);
+    expect(prompt).toMatch(/replaces the real collaborator on the path\s+under test with a stand-in does not count/);
+    expect(prompt).toContain('STALE STATEMENT SWEEP');
+    expect(prompt).toMatch(/grep the OLD term in the docs, runbooks, test scenarios/);
+    expect(prompt).toContain('(one finding per document)');
+    expect(prompt).toMatch(/says what OTHER code does — open that code/);
+    // Both sit inside step 2, before the simplify lens.
+    expect(prompt.indexOf('STALE STATEMENT SWEEP')).toBeLessThan(prompt.indexOf('3. Then the simplify lens'));
+    expect(prompt.indexOf('SHARED-DEFINITION BLAST RADIUS')).toBeLessThan(prompt.indexOf('UNTESTED NEW BRANCH'));
+  });
+
+  it('the lens does not drop those two as nits', () => {
+    expect(prompt).toContain('A new failure branch that no test runs and a documentation statement the change made false are NOT style: report them.');
   });
 
   it('pins the ensemble schema so one parser serves every seat', () => {

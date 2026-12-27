@@ -103,8 +103,10 @@ describe('deriveSuggestion — a one-click replacement the gate verified, or not
 // ── Parsing the gate's raw reply ──────────────────────────────────────────────────────
 
 describe('parsing the gate reply\'s placement fields', () => {
-  it('parses the two known classes and rejects anything else', () => {
+  it('parses the known classes and rejects anything else', () => {
     expect(parsePostableClass('bug')).toBe('bug');
+    expect(parsePostableClass('docs')).toBe('docs');
+    expect(parsePostableClass('tests')).toBe('tests');
     expect(parsePostableClass('quality')).toBe('quality');
     expect(parsePostableClass('nit')).toBeUndefined();
     expect(parsePostableClass(3)).toBeUndefined();

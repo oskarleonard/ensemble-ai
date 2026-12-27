@@ -8529,7 +8529,7 @@ var OPERATOR_REVIEW_METHOD = `## How to review (in this order)
 2. Hunt FUNCTIONAL BUGS first: correctness defects, broken edge cases, regressions of
    behavior the diff did not intend to change, authorization gaps, contract drift (API
    shapes, DB writes, event payloads), and state/concurrency hazards.
-   Six hunts reviews are known to skip \u2014 run each explicitly:
+   Eight hunts reviews are known to skip \u2014 run each explicitly:
    - NEW GUARD, EVERY ROUTE: when the diff adds a guard or invariant check, enumerate EVERY
      code path that reaches the protected operation (grep the entry points, count the call
      sites) and verify each path passes through it. A guard on two of four routes is a
@@ -8558,6 +8558,17 @@ var OPERATOR_REVIEW_METHOD = `## How to review (in this order)
      in mind and false for the admin-key operations that share the same component is a finding,
      and the reference list is its proof (one shared 404 description, 139 operations, 4 of them
      admin-key: the reviewers read the one changed line and never asked who else uses it).
+   - UNTESTED NEW BRANCH: list each branch the diff adds that handles a failure or a special
+     case \u2014 an error return, a guard, an early stop, a fallback, a mapping row \u2014 and name the
+     test that EXECUTES it. Report the branches with no such test as ONE finding per package,
+     each branch with its file:line. A test that replaces the real collaborator on the path
+     under test with a stand-in does not count, and neither does a test that runs a query on a
+     different database engine than production.
+   - STALE STATEMENT SWEEP: when the diff changes a behavior, a name, a status, an error text, a
+     default or a config key, grep the OLD term in the docs, runbooks, test scenarios, example
+     env files, API descriptions, metric descriptions and code comments. Each statement that is
+     now false is a finding (one finding per document). Check the statements the diff ADDS the
+     same way: a new comment or doc line that says what OTHER code does \u2014 open that code.
 3. Then the simplify lens: a utility that already exists and was reinvented, a simpler
    function shape, dead or unreachable branches, scope that silently narrowed or widened.
 4. SELF-CHECK every candidate finding before reporting it: re-read the code at the PR head
@@ -8586,7 +8597,7 @@ var OPERATOR_REVIEW_METHOD = `## How to review (in this order)
      is an error is a DOWNGRADED FAILURE \u2014 a finding candidate: locate the code in the diff that
      produced it and quote what the machine reported. A green job is not proof of correctness
      when its own output contradicts it.`;
-var QUALITY_LENS = `Report BUGS and STRUCTURAL quality only: correctness defects, scope-narrowing, simpler function shape, dead branches, and reinvented utilities. NEVER report style, naming, formatting, or import-ordering nits \u2014 they are noise on someone else's pull request.`;
+var QUALITY_LENS = `Report BUGS and STRUCTURAL quality only: correctness defects, scope-narrowing, simpler function shape, dead branches, and reinvented utilities. NEVER report style, naming, formatting, or import-ordering nits \u2014 they are noise on someone else's pull request. A new failure branch that no test runs and a documentation statement the change made false are NOT style: report them.`;
 var SCHEMA_BLOCK = `{"summary":"<one sentence>","findings":[{"title":"<short>","body":"<what is wrong, why, and the fix>","severity":"high|medium|low","confidence":"high|medium|low","evidence":{"file":"<repo-relative path>","line":<number>}}]}`;
 function renderCodeReviewSeatPrompt(args) {
   const history = args.history ? `
@@ -10640,7 +10651,7 @@ function shareRaised(records) {
 
 // src/modes/review/gate-postable.ts
 var FIX_STATUSES = ["keep", "narrow", "strike"];
-var POSTABLE_CLASSES = ["bug", "docs", "quality"];
+var POSTABLE_CLASSES = ["bug", "docs", "tests", "quality"];
 var SUGGESTION_LINE_CEILING = 10;
 var SUGGESTION_CHAR_CAP = 800;
 var FENCE_LINE_RE = /^[ \t]*(`{3,}|~{3,})/m;
@@ -10978,8 +10989,10 @@ function alreadyRaised(records) {
 function renderSummaryBody(input) {
   const { headSha, plan, reviewerIds } = input;
   const { counts } = plan;
-  const docs = plan.inline.filter((p) => !p.suggestion && p.record.postableClass === "docs").length;
-  const bugs = counts.inline - counts.suggestions - docs;
+  const inlineOf = (c) => plan.inline.filter((p) => !p.suggestion && p.record.postableClass === c).length;
+  const docs = inlineOf("docs");
+  const tests = inlineOf("tests");
+  const bugs = counts.inline - counts.suggestions - docs - tests;
   const out = [
     "## \u{1F52D} ensemble-ai \u2014 cross-vendor review",
     STAGE_MARKER,
@@ -10988,6 +11001,7 @@ function renderSummaryBody(input) {
     "",
     `- **${bugs}** verified bug(s) commented inline`,
     ...docs > 0 ? [`- **${docs}** wrong doc(s) or comment(s), commented inline`] : [],
+    ...tests > 0 ? [`- **${tests}** test gap(s), commented inline`] : [],
     `- **${counts.suggestions}** one-click suggestion(s)`,
     `- **${counts.quality}** structural simplification(s)`,
     `- **${counts.unanchored}** further verified finding(s) without a line anchor`
@@ -11258,7 +11272,9 @@ The verdict decides what (if anything) gets posted to the PR, so it must be POST
 - "class" (agree/partial): where this belongs on someone else's pull request. "bug" = a correctness
   or security DEFECT \u2014 it earns an inline comment. "docs" = a doc, comment, diagram or changelog in
   this repo that the diff makes FALSE (it states what the code no longer does), or one the diff adds
-  that is wrong \u2014 inline too. "quality" = a structural simplification (dead branch, narrower scope, a
+  that is wrong \u2014 inline too. "tests" = a behaviour or branch the diff ADDS that no test executes, or
+  a test that cannot fail (it still passes with the change reverted) \u2014 inline too. Its defect is in
+  the tests, not in what a user hits, so it is never "bug". "quality" = a structural simplification (dead branch, narrower scope, a
   reinvented utility), and also a MISSING doc or doc style \u2014 real, but it rides a collapsed summary
   section, never inline prose. Default when you omit it: "bug".
 - "kernel" (optional, partial ONLY): when the claims you VERIFIED \u2014 the body minus your ops \u2014
@@ -11584,7 +11600,7 @@ var WHOLE_ENVELOPE_ADVICE = {
 };
 var TOOTHLESS_GATE_ADVICE = "  gate teeth did not engage \u2014 consider a stronger gate model";
 var GATE_ENVELOPE_SCHEMA_VERSION = 1;
-var GATE_TRAIL_SCHEMA_VERSION = 14;
+var GATE_TRAIL_SCHEMA_VERSION = 15;
 var REASON_CAP3 = 700;
 var CITATION_CAP = 500;
 var TLDR_CAP2 = 280;

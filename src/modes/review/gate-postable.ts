@@ -28,8 +28,11 @@ export type PostableStatus = 'postable' | 'escalated' | 'not-postable';
 // author will see it (inline), not hidden in a collapsed section. `docs` (trail v14) is a doc, comment,
 // diagram or changelog the diff makes FALSE, or adds wrong: a defect in what the repo says rather than
 // in what it does, placed exactly like a bug. It has its own name because a host may hold `quality`
-// back on a colleague's PR, and a sentence the change made untrue must not go with it.
-export const POSTABLE_CLASSES = ['bug', 'docs', 'quality'] as const;
+// back on a colleague's PR, and a sentence the change made untrue must not go with it. `tests` (trail
+// v15) is a behaviour the diff adds that no test executes, or a test that cannot fail. It is placed
+// like a bug too, and has its own name because "who hits this" has no answer for a missing test: left
+// in `bug`, it would get a `reach` of `unshown` and a host would hold it for that.
+export const POSTABLE_CLASSES = ['bug', 'docs', 'tests', 'quality'] as const;
 export type PostableClass = (typeof POSTABLE_CLASSES)[number];
 
 // A gate-verified small replacement, postable as a GitHub ```suggestion``` block anchored at the

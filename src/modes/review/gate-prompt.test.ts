@@ -345,6 +345,17 @@ describe('renderGatePrompt — the self-checks', () => {
     expect(prompt).toContain('also a MISSING doc or doc style');
   });
 
+  it('class tests is a behaviour no test executes or a test that cannot fail, and never a bug', () => {
+    for (const evidence of ['packet', 'worktree'] as const) {
+      const prompt = flat(evidence);
+      expect(prompt).toContain('"tests" = a behaviour or branch the diff ADDS that no test executes');
+      expect(prompt).toContain('a test that cannot fail (it still passes with the change reverted)');
+      expect(prompt).toContain('not in what a user hits, so it is never "bug"');
+    }
+    // Reach rides class "bug" only, so a test gap gets none and no host can hold it for an unshown reach.
+    expect(flat('worktree')).toContain('send it on every "agree" and "partial" of class "bug", and on nothing else');
+  });
+
   it('reach is taught ONLY on worktree evidence', () => {
     expect(flat('worktree')).toContain('"reach" (worktree evidence');
     expect(flat('worktree')).toContain('the "tldr" also names who hits it');
