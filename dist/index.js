@@ -6028,15 +6028,18 @@ var OPERATOR_REVIEW_METHOD = `## How to review (in this order)
      admin-key: the reviewers read the one changed line and never asked who else uses it).
    - UNTESTED NEW BRANCH: list each branch the diff adds that handles a failure or a special
      case \u2014 an error return, a guard, an early stop, a fallback, a mapping row \u2014 and name the
-     test that EXECUTES it. Report the branches with no such test as ONE finding per package,
-     each branch with its file:line. A test that replaces the real collaborator on the path
-     under test with a stand-in does not count, and neither does a test that runs a query on a
-     different database engine than production.
+     test that EXECUTES it. Report the branches with no such test as ONE finding per package or
+     directory, each branch with its file:line: at most 12 per finding, the riskiest first, then
+     the count of the rest. A test does not execute a branch when it replaces the code that
+     HOLDS the branch with a stand-in, or when the branch is a query and the test runs it on a
+     different database engine than production. Report each gap once: one already reported
+     under TEST EFFECTIVENESS is not repeated here.
    - STALE STATEMENT SWEEP: when the diff changes a behavior, a name, a status, an error text, a
-     default or a config key, grep the OLD term in the docs, runbooks, test scenarios, example
-     env files, API descriptions, metric descriptions and code comments. Each statement that is
-     now false is a finding (one finding per document). Check the statements the diff ADDS the
-     same way: a new comment or doc line that says what OTHER code does \u2014 open that code.
+     default or a config key, grep the OLD term in this repository's docs, runbooks, test
+     scenarios, example env files, API descriptions, metric descriptions and code comments.
+     Report the statements that are now false as ONE finding per file, each statement with its
+     file:line. Check the statements the diff ADDS the same way: a new comment or doc line that
+     says what OTHER code does \u2014 open that code.
 3. Then the simplify lens: a utility that already exists and was reinvented, a simpler
    function shape, dead or unreachable branches, scope that silently narrowed or widened.
 4. SELF-CHECK every candidate finding before reporting it: re-read the code at the PR head
@@ -6065,7 +6068,7 @@ var OPERATOR_REVIEW_METHOD = `## How to review (in this order)
      is an error is a DOWNGRADED FAILURE \u2014 a finding candidate: locate the code in the diff that
      produced it and quote what the machine reported. A green job is not proof of correctness
      when its own output contradicts it.`;
-var QUALITY_LENS = `Report BUGS and STRUCTURAL quality only: correctness defects, scope-narrowing, simpler function shape, dead branches, and reinvented utilities. NEVER report style, naming, formatting, or import-ordering nits \u2014 they are noise on someone else's pull request. A new failure branch that no test runs and a documentation statement the change made false are NOT style: report them.`;
+var QUALITY_LENS = `Report BUGS and STRUCTURAL quality only: correctness defects, scope-narrowing, simpler function shape, dead branches, and reinvented utilities. A new failure branch that no test runs, and a statement in a doc or comment that the change made false, count as defects here. NEVER report style, naming, formatting, or import-ordering nits \u2014 they are noise on someone else's pull request.`;
 var SCHEMA_BLOCK = `{"summary":"<one sentence>","findings":[{"title":"<short>","body":"<what is wrong, why, and the fix>","severity":"high|medium|low","confidence":"high|medium|low","evidence":{"file":"<repo-relative path>","line":<number>}}]}`;
 function renderCodeReviewSeatPrompt(args) {
   const history = args.history ? `

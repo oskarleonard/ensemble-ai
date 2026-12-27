@@ -1405,7 +1405,13 @@ describe('class docs (trail v14)', () => {
   it('parses beside bug and quality; an unknown class still defaults to bug', () => {
     const cls = (c: unknown) =>
       reconcileGateVerdicts([gf()], parseGateEnvelope(envelope([{ class: c, findingId: 'codex#1', reason: 'r', verdict: 'agree' }]))).records[0].postableClass;
-    expect(['docs', 'quality', 'bug', 'style'].map(cls)).toEqual(['docs', 'quality', 'bug', 'bug']);
+    expect(['docs', 'tests', 'quality', 'bug', 'style'].map(cls)).toEqual(['docs', 'tests', 'quality', 'bug', 'bug']);
+  });
+
+  it('a test gap asks for no verify run: the control run compares head and branch point, which settles no test gap', () => {
+    const asked = (c: unknown) =>
+      reconcileGateVerdicts([gf()], parseGateEnvelope(envelope([{ class: c, findingId: 'codex#1', reason: 'r', verdict: 'agree', verify: 'run' }]))).records[0].verifyRequested;
+    expect(['tests', 'bug', 'docs', undefined].map(asked)).toEqual([undefined, true, true, true]);
   });
 });
 

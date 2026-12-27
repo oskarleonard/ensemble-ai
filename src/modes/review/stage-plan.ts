@@ -13,7 +13,7 @@ import { linkableUrl } from './pr-conversation';
 // path; the text posted is the gate's own `postableBody`, and this module only decides WHERE it
 // lands and wraps it.
 //
-//   • verified bugs        → INLINE comments (the main event); a doc the diff made false goes with them
+//   • verified bugs        → INLINE comments (the main event); a doc the diff made false and a test gap go with them
 //   • quality findings     → a COLLAPSED section of the summary body, never inline prose
 //   • gate-verified small replacements → inline ```suggestion``` blocks, HARD-CAPPED (posture)
 //   • already raised here  → listed once in the summary with a link, never a second thread

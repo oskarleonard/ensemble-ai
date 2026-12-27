@@ -500,7 +500,7 @@ export interface RawVerdictEntry {
   // finding (typically because this one's hunk is unavailable while the other's is shown). The
   // host validates the pointer and threads this finding's claim onto the primary's record.
   duplicateOf?: string;
-  // Where this finding may land on a foreign PR: `bug` / `docs` (inline) or `quality` (collapsed
+  // Where this finding may land on a foreign PR: `bug` / `docs` / `tests` (inline) or `quality` (collapsed
   // section). Absent / unrecognized ⇒ the host defaults to `bug`.
   class?: PostableClass;
   // HOLISTIC-lens verdicts only (spec §4): the conventions-doc citation that may lift the MED
@@ -1193,7 +1193,9 @@ export function reconcileGateVerdicts(
       ...(premise ? { premise } : {}),
       // verify-by-run rides only a CONFIRMED verdict — a hedge on unverified is what the
       // execution-decidable tag is for, and honoring it here would blur the two channels.
-      ...(e.verify === 'run' && (e.verdict === 'agree' || e.verdict === 'partial')
+      // Not on class `tests`: the settler's control run compares the head with the branch point,
+      // which says nothing about a test gap.
+      ...(e.verify === 'run' && (e.verdict === 'agree' || e.verdict === 'partial') && parsePostableClass(e.class) !== 'tests'
         ? { verifyRequested: true }
         : {}),
       // The kernel rides PARTIAL only: an agree posts its whole body (nothing was narrowed away),
