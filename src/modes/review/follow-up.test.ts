@@ -181,7 +181,7 @@ and answer these questions before the method below:
 Report only defects in the changed lines or caused by them. Do not re-review the unchanged parts of
 the pull request.`;
 
-const MERGE_SENTENCE = `The range contains a merge of the base branch: a hunk below can hold lines that came from
+const MERGE_SENTENCE = `The range contains a merge of the base branch: a hunk above can hold lines that came from
 the base and not from the author. Judge those lines only where the author's change depends on them.
 `;
 
@@ -201,7 +201,7 @@ describe('the prompt text (pinned)', () => {
     const text = CLAUSE.replace(diff, 'The skeleton above is NOT').replace(method, 'before "What to look for" below:');
     expect(followUpClause({ follows: 'skeleton', hasMerge: false, headSha: HEAD, sinceSha: SINCE })).toBe(text);
     const at = 'is context, not the change under review.\n';
-    expect(followUpClause({ follows: 'skeleton', hasMerge: true, headSha: HEAD, sinceSha: SINCE })).toBe(text.replace(at, at + MERGE_SENTENCE.replace('a hunk below', 'the skeleton')));
+    expect(followUpClause({ follows: 'skeleton', hasMerge: true, headSha: HEAD, sinceSha: SINCE })).toBe(text.replace(at, at + MERGE_SENTENCE.replace('a hunk above', 'the skeleton')));
   });
 
   const NOTE = `FOLLOW-UP RUN: this run reviewed only the changes between ${SINCE} and ${HEAD}. "The diff" in every

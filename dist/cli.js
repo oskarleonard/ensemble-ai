@@ -4292,7 +4292,7 @@ function restrictToPrFiles(rangeDiff, ...prDiffs) {
 var RANGE_RESTRICTION = ", restricted to the files this pull request changes";
 function followUpClause(args) {
   const skeleton = args.follows === "skeleton";
-  const merge = args.hasMerge ? `The range contains a merge of the base branch: ${skeleton ? "the skeleton" : "a hunk below"} can hold lines that came from
+  const merge = args.hasMerge ? `The range contains a merge of the base branch: ${skeleton ? "the skeleton" : "a hunk above"} can hold lines that came from
 the base and not from the author. Judge those lines only where the author's change depends on them.
 ` : "";
   return `## This is a FOLLOW-UP review of new commits
