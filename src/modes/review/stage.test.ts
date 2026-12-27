@@ -123,6 +123,26 @@ describe('stale-pending detection — one pending review per user per PR', () =>
     expect(calls.some((c) => c.includes('POST'))).toBe(false);
   });
 
+  it('a follow-up run keeps OUR pending review: it holds findings the new commits do not repeat', () => {
+    const ours = [{ body: `x ${STAGE_MARKER} y`, id: 9, state: 'PENDING' }];
+    const { calls, gh } = fakeGh([okHead(), reviews(ours), created()]);
+    const res = stageReview(PAYLOAD, TARGET, { gh, keepOurPending: true, reviewedHeadSha: HEAD });
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.kind).toBe('kept-pending');
+      expect(res.error).toContain('covers only the new commits');
+      expect(res.error).toContain('Submit or discard that review on GitHub');
+    }
+    expect(calls.some((c) => c.includes('DELETE'))).toBe(false);
+    expect(calls.some((c) => c.includes('POST'))).toBe(false);
+  });
+
+  it('a follow-up run with no pending review stages as usual', () => {
+    const { calls, gh } = fakeGh([okHead(), reviews([]), created()]);
+    expect(stageReview(PAYLOAD, TARGET, { gh, keepOurPending: true, reviewedHeadSha: HEAD }).ok).toBe(true);
+    expect(calls.some((c) => c.includes('POST'))).toBe(true);
+  });
+
   it('parseReviewSummaries tolerates a non-array payload', () => {
     expect(parseReviewSummaries('{"message":"Not Found"}')).toEqual([]);
   });

@@ -40,7 +40,7 @@ export interface StageSuccess {
 export interface StageFailure {
   error: string;
   // The machine-readable cause, so a consumer can branch without parsing prose.
-  kind: 'foreign-pending' | 'gh-failed' | 'head-moved' | 'unbound-head' | 'unreadable';
+  kind: 'foreign-pending' | 'gh-failed' | 'head-moved' | 'kept-pending' | 'unbound-head' | 'unreadable';
   ok: false;
 }
 
@@ -117,13 +117,20 @@ const FOREIGN_PENDING = (t: StageTarget): string =>
   `GitHub allows only one pending review per user per PR. Submit or discard it on GitHub, then re-run — ` +
   `refusing to touch a review you wrote by hand.`;
 
+// A follow-up run holds only the findings on the new commits. Replacing an unsubmitted review of the
+// whole pull request with it would remove findings the user has not sent yet.
+const KEPT_PENDING = (t: StageTarget): string =>
+  `an unsubmitted ensemble-ai PENDING review is already on ${t.owner}/${t.repo}#${t.pr}, and this follow-up review ` +
+  `covers only the new commits, so it does not replace it. Submit or discard that review on GitHub, then stage again.`;
+
 // Create ONE pending review carrying the summary body + the inline comments. Replaces a prior
 // ensemble-ai pending review first (idempotent re-run). Never throws: every failure is a typed
 // StageFailure the caller renders as a loud warning.
 export function stageReview(
   payload: StagedReviewPayload,
   target: StageTarget,
-  deps: { gh: GhRunner; log?: (m: string) => void; reviewedHeadSha: string }
+  // `keepOurPending`: set on a follow-up run, which must not replace our earlier pending review.
+  deps: { gh: GhRunner; keepOurPending?: boolean; log?: (m: string) => void; reviewedHeadSha: string }
 ): StageResult {
   const log = deps.log ?? (() => {});
   const run = (args: string[], input?: string): GhResult => {
@@ -177,6 +184,9 @@ export function stageReview(
   //    review is gone and nothing replaced it — the failure names that explicitly, because the fix
   //    is simply to re-run (the content is regenerated deterministically from the same records).
   let replaced = false;
+  if (pending.kind === 'ours' && deps.keepOurPending) {
+    return { error: KEPT_PENDING(target), kind: 'kept-pending', ok: false };
+  }
   if (pending.kind === 'ours') {
     const del = run(['api', '--method', 'DELETE', apiPath(target, `/reviews/${pending.id}`)]);
     if (!del.ok) {

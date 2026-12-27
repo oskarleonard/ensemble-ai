@@ -104,7 +104,7 @@ the base and not from the author. Judge those lines only where the author's chan
 The diff above is NOT the whole pull request. It holds only what changed between ${args.sinceSha}, an
 earlier head of this pull request that was already reviewed, and ${args.headSha}, in the files this pull
 request changes. Most of these commits are FIXES the author made in answer to review comments.
-The rest of the pull request is in the checkout: it is context, not the change under review.
+The rest of the pull request is context, not the change under review.
 ${merge}
 Fix commits are the least-reviewed code in a pull request. Review each changed hunk as NEW code,
 and answer these questions before the method below:

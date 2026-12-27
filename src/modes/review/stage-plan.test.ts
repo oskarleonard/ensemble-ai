@@ -475,6 +475,10 @@ describe('summary body — counts, corroboration, honest footer', () => {
     ]);
     const body = renderSummaryBody({ headSha: 'abc1234', plan: p, reviewerIds: ['codex', 'grok', 'claude'] });
     expect(body).toContain('Reviewed at `abc1234` by 3 reviewer(s): codex, grok, claude.');
+    // A follow-up run says so in the same place, and never reads as a review of the whole pull request.
+    const followUp = renderSummaryBody({ headSha: 'abc1234', plan: p, reviewerIds: ['codex', 'grok', 'claude'], sinceSha: '1234567890abcdef' });
+    expect(followUp).toContain('Follow-up review at `abc1234`: only the changes since `1234567`, not the whole pull request. By 3 reviewer(s): codex, grok, claude.');
+    expect(followUp).not.toContain('Reviewed at');
     expect(body).toContain('**1** verified bug(s) commented inline');
     expect(body).toContain('**1** one-click suggestion(s)');
     expect(body).toContain('**1** structural simplification(s)');

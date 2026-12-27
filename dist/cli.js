@@ -4291,7 +4291,7 @@ the base and not from the author. Judge those lines only where the author's chan
 The diff above is NOT the whole pull request. It holds only what changed between ${args.sinceSha}, an
 earlier head of this pull request that was already reviewed, and ${args.headSha}, in the files this pull
 request changes. Most of these commits are FIXES the author made in answer to review comments.
-The rest of the pull request is in the checkout: it is context, not the change under review.
+The rest of the pull request is context, not the change under review.
 ${merge}
 Fix commits are the least-reviewed code in a pull request. Review each changed hunk as NEW code,
 and answer these questions before the method below:
@@ -10973,7 +10973,7 @@ function renderSummaryBody(input) {
     "## \u{1F52D} ensemble-ai \u2014 cross-vendor review",
     STAGE_MARKER,
     "",
-    `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.`,
+    input.sinceSha ? `Follow-up review at \`${headSha}\`: only the changes since \`${sha7(input.sinceSha)}\`, not the whole pull request. By ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.` : `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.`,
     "",
     `- **${bugs}** verified bug(s) commented inline`,
     ...docs > 0 ? [`- **${docs}** wrong doc(s) or comment(s), commented inline`] : [],
@@ -15313,6 +15313,7 @@ function parseReviewSummaries(text) {
   return Array.isArray(parsed) ? parsed : [];
 }
 var FOREIGN_PENDING = (t) => `you already have an unsubmitted PENDING review on ${t.owner}/${t.repo}#${t.pr} that ensemble-ai did not create. GitHub allows only one pending review per user per PR. Submit or discard it on GitHub, then re-run \u2014 refusing to touch a review you wrote by hand.`;
+var KEPT_PENDING = (t) => `an unsubmitted ensemble-ai PENDING review is already on ${t.owner}/${t.repo}#${t.pr}, and this follow-up review covers only the new commits, so it does not replace it. Submit or discard that review on GitHub, then stage again.`;
 function stageReview(payload, target, deps) {
   const log = deps.log ?? (() => {
   });
@@ -15348,6 +15349,9 @@ function stageReview(payload, target, deps) {
     return { error: FOREIGN_PENDING(target), kind: "foreign-pending", ok: false };
   }
   let replaced = false;
+  if (pending.kind === "ours" && deps.keepOurPending) {
+    return { error: KEPT_PENDING(target), kind: "kept-pending", ok: false };
+  }
   if (pending.kind === "ours") {
     const del = run(["api", "--method", "DELETE", apiPath(target, `/reviews/${pending.id}`)]);
     if (!del.ok) {
@@ -17362,10 +17366,11 @@ async function runReviewPipeline(input) {
               ...evidenceNote ? { evidenceNote } : {},
               headSha: result.acquired.headSha,
               plan,
-              reviewerIds
+              reviewerIds,
+              ...source.followUp ? { sinceSha: source.followUp.sinceSha } : {}
             }),
             target,
-            { gh, log: (m) => console.error(m), reviewedHeadSha: result.acquired.headSha }
+            { gh, ...source.followUp ? { keepOurPending: true } : {}, log: (m) => console.error(m), reviewedHeadSha: result.acquired.headSha }
           );
           if (res.ok) {
             stagedReviewUrl = res.url;

@@ -2,6 +2,7 @@ import { SEVERITIES, type Severity } from '../../core/types';
 import { scrubControl } from '../../core/sanitize';
 
 import type { GateVerdictRecord } from './gate';
+import { sha7 } from './follow-up';
 import { type Hunk, resolveFindingHunk } from './gate-hunks';
 import { containsFenceLine, type PostableSuggestion } from './gate-postable';
 import { meetsInlineFloor, type PostingPosture } from './posting-config';
@@ -360,6 +361,9 @@ export interface SummaryBodyInput {
   headSha: string;
   plan: StagePlan;
   reviewerIds: string[];
+  // The follow-up run's earlier head (./follow-up). The first line then says the review covers only
+  // the commits after it: an author must not read a follow-up as a review of the whole pull request.
+  sinceSha?: string;
 }
 
 // The review SUMMARY body. Always rendered — a zero-bug run still stages a review carrying only
@@ -376,7 +380,9 @@ export function renderSummaryBody(input: SummaryBodyInput): string {
     '## 🔭 ensemble-ai — cross-vendor review',
     STAGE_MARKER,
     '',
-    `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(', ')}.`,
+    input.sinceSha
+      ? `Follow-up review at \`${headSha}\`: only the changes since \`${sha7(input.sinceSha)}\`, not the whole pull request. By ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(', ')}.`
+      : `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(', ')}.`,
     '',
     `- **${bugs}** verified bug(s) commented inline`,
     ...(docs > 0 ? [`- **${docs}** wrong doc(s) or comment(s), commented inline`] : []),

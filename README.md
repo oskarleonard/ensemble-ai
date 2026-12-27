@@ -383,8 +383,10 @@ same scope.
 - **The trail** records `sinceSha` in `packet.gate.json`, `prompt.claude.json`, `evidence-manifest.json` and the
   `--stage` JSON line. `regate` and `reseat` read it from there, so a healed run keeps its scope.
 - **`--stage`** puts a finding in the summary body when its line is not in the PR's own diff (the fix put the
-  line back to the base's content), because GitHub refuses a comment there. It also replaces an unsubmitted
-  pending review from an earlier run, as always: submit that one before you stage a follow-up.
+  line back to the base's content), because GitHub refuses a comment there. The staged summary says it is a
+  follow-up and names the earlier head. A follow-up never replaces an unsubmitted pending review from an
+  earlier run, because it does not hold that run's findings: staging fails with one line, and you submit or
+  discard the earlier review first.
 
 ### Healing a run — `regate` and `reseat`
 

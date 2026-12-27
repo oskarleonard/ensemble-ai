@@ -818,6 +818,7 @@ interface SummaryBodyInput {
     headSha: string;
     plan: StagePlan;
     reviewerIds: string[];
+    sinceSha?: string;
 }
 declare function renderSummaryBody(input: SummaryBodyInput): string;
 interface StagedComment {
@@ -853,7 +854,7 @@ interface StageSuccess {
 }
 interface StageFailure {
     error: string;
-    kind: 'foreign-pending' | 'gh-failed' | 'head-moved' | 'unbound-head' | 'unreadable';
+    kind: 'foreign-pending' | 'gh-failed' | 'head-moved' | 'kept-pending' | 'unbound-head' | 'unreadable';
     ok: false;
 }
 type StageResult = StageFailure | StageSuccess;
@@ -882,6 +883,7 @@ declare function classifyPending(reviews: ReviewSummary[]): PendingState;
 declare function parseReviewSummaries(text: string): ReviewSummary[];
 declare function stageReview(payload: StagedReviewPayload, target: StageTarget, deps: {
     gh: GhRunner;
+    keepOurPending?: boolean;
     log?: (m: string) => void;
     reviewedHeadSha: string;
 }): StageResult;

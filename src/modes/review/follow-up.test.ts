@@ -147,7 +147,7 @@ const CLAUSE = `## This is a FOLLOW-UP review of new commits
 The diff above is NOT the whole pull request. It holds only what changed between ${SINCE}, an
 earlier head of this pull request that was already reviewed, and ${HEAD}, in the files this pull
 request changes. Most of these commits are FIXES the author made in answer to review comments.
-The rest of the pull request is in the checkout: it is context, not the change under review.
+The rest of the pull request is context, not the change under review.
 
 Fix commits are the least-reviewed code in a pull request. Review each changed hunk as NEW code,
 and answer these questions before the method below:
@@ -175,7 +175,7 @@ describe('the prompt text (pinned)', () => {
   });
 
   it('the clause, with one: the same text plus the merge sentence', () => {
-    const at = 'it is context, not the change under review.\n';
+    const at = 'is context, not the change under review.\n';
     expect(followUpClause({ hasMerge: true, headSha: HEAD, sinceSha: SINCE })).toBe(CLAUSE.replace(at, at + MERGE_SENTENCE));
   });
 

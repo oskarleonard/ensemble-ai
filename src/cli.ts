@@ -2703,9 +2703,10 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
               headSha: result.acquired.headSha,
               plan,
               reviewerIds,
+              ...(source.followUp ? { sinceSha: source.followUp.sinceSha } : {}),
             }),
             target,
-            { gh, log: (m) => console.error(m), reviewedHeadSha: result.acquired.headSha }
+            { gh, ...(source.followUp ? { keepOurPending: true } : {}), log: (m) => console.error(m), reviewedHeadSha: result.acquired.headSha }
           );
           if (res.ok) {
             stagedReviewUrl = res.url;
