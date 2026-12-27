@@ -1,4 +1,5 @@
 import { type FileDiff, parseDiffFiles } from './diff';
+import type { EvidenceClass } from './evidence';
 
 // FOLLOW-UP REVIEW (`review --since <sha>`): the code seats read only what the author pushed after an
 // earlier, already reviewed head. Everything here is PURE; cli.ts does the `gh` reads.
@@ -11,6 +12,11 @@ export interface FollowUp {
 }
 
 export const sha7 = (sha: string): string => sha.slice(0, 7);
+
+// What every page a person reads opens with (the staged summary, the PR comment, the coverage
+// overview), so none of them passes for a review of the whole pull request.
+export const followUpSentence = (head: string, sinceSha: string): string =>
+  `Follow-up review at \`${head}\`: only the changes since \`${sha7(sinceSha)}\`, not the whole pull request.`;
 
 export const SINCE_NEEDS_PR_URL =
   '--since needs a PR bound to a commit: pass the full PR URL (https://github.com/<owner>/<repo>/pull/<N>). ' +
@@ -56,6 +62,14 @@ export function readCompareRange(text: string, since: string): FollowUp | { erro
 // quoted spelling is read here: two of them must not match each other as one shared 'unknown'.
 function sectionPath(f: FileDiff): string {
   const header = f.raw.split(/^@@ /m, 1)[0];
+  // A mode change, an empty file or a binary has no ---/+++ line. Both sides of its header are then
+  // the same path, so it splits in the middle: a ` b/` inside the path defeats any other split.
+  if (!/^(?:---|\+\+\+|rename from|rename to) /m.test(header)) {
+    const sides = /^diff --git (.+)$/m.exec(header)?.[1] ?? '';
+    const middle = (sides.length - 1) / 2;
+    const [a, b] = [sides.slice(0, middle), sides.slice(middle + 1)];
+    if (a.startsWith('a/') && b === `b/${a.slice(2)}`) return b.slice(2);
+  }
   const quoted = /^\+\+\+ "b\/(.+)"$/m.exec(header) ?? /^--- "a\/(.+)"$/m.exec(header) ?? /^diff --git .+ "b\/(.+)"$/m.exec(header);
   // A rename can quote one side only; `+++`/`rename to` name the side the file is on at the head.
   if (!quoted || /^(?:\+\+\+ b\/|rename to [^"])/m.test(header)) return f.path;
@@ -70,15 +84,17 @@ export interface RestrictedDiff {
   kept: string[];
 }
 
-// `<since>...<head>` cut to the files `<base>...<head>` touches. A base branch merged after `since`
-// puts the base's own changes in the range; a file the PR does not change is not the author's.
-export function restrictToPrFiles(rangeDiff: string, prDiff: string): RestrictedDiff {
-  const touched = new Set(parseDiffFiles(prDiff).flatMap((f) => [sectionPath(f), renamedFrom(f)]));
+// `<since>...<head>` cut to the pull request's files. A base branch merged after `since` puts the
+// base's own changes in the range. `prDiffs` is the PR's diff at the head AND at `since`: a fix that
+// reverts a file or deletes one the PR added takes it out of the first, and only the second names it.
+export function restrictToPrFiles(rangeDiff: string, ...prDiffs: string[]): RestrictedDiff {
+  const touched = new Set(prDiffs.flatMap((d) => parseDiffFiles(d)).flatMap((f) => [sectionPath(f), renamedFrom(f)]));
   const out: RestrictedDiff = { diff: '', dropped: [], kept: [] };
   for (const f of parseDiffFiles(rangeDiff)) {
     const path = sectionPath(f);
+    // The old path counts too: git can pair a file the fix deletes with a similar one from the base.
     // An unreadable path is kept: dropping it would hide a change from every seat.
-    if (path !== 'unknown' && !touched.has(path)) {
+    if (path !== 'unknown' && !touched.has(path) && !touched.has(renamedFrom(f) ?? path)) {
       out.dropped.push(path);
       continue;
     }
@@ -93,21 +109,25 @@ export const RANGE_RESTRICTION = ', restricted to the files this pull request ch
 
 // The ONE clause every seat that hunts for findings gets, directly after the diff. Its questions name
 // the ways a fix goes wrong, measured on a private repository.
-export function followUpClause(args: FollowUp & { headSha: string }): string {
+export function followUpClause(
+  // `follows`: what the prompt printed just before. The integration seat reads a skeleton, not a diff.
+  args: FollowUp & { follows?: 'diff' | 'skeleton'; headSha: string }
+): string {
+  const skeleton = args.follows === 'skeleton';
   const merge = args.hasMerge
-    ? `The range contains a merge of the base branch: a hunk below can hold lines that came from
+    ? `The range contains a merge of the base branch: ${skeleton ? 'the skeleton' : 'a hunk below'} can hold lines that came from
 the base and not from the author. Judge those lines only where the author's change depends on them.
 `
     : '';
   return `## This is a FOLLOW-UP review of new commits
 
-The diff above is NOT the whole pull request. It holds only what changed between ${args.sinceSha}, an
+The ${skeleton ? 'skeleton' : 'diff'} above is NOT the whole pull request. It holds only what changed between ${args.sinceSha}, an
 earlier head of this pull request that was already reviewed, and ${args.headSha}, in the files this pull
 request changes. Most of these commits are FIXES the author made in answer to review comments.
 The rest of the pull request is context, not the change under review.
 ${merge}
 Fix commits are the least-reviewed code in a pull request. Review each changed hunk as NEW code,
-and answer these questions before the method below:
+and answer these questions before ${skeleton ? '"What to look for"' : 'the method'} below:
 - What did the fix WIDEN or NARROW? List what else now matches a widened condition (a broader error
   class, a looser filter, a new early return), and what no longer reaches the code behind a
   narrowed one.
@@ -124,11 +144,11 @@ the pull request.`;
 }
 
 // The gate's scope note. The gate judges each finding against the pinned hunks already; this only
-// says what "the diff" is in this run.
-export function followUpGateNote(args: { headSha: string; sinceSha: string }): string {
+// says what "the diff" is in this run. `dependsOn` is a field of the worktree gate's prompt only.
+export function followUpGateNote(args: { evidence: EvidenceClass; headSha: string; sinceSha: string }): string {
   return `FOLLOW-UP RUN: this run reviewed only the changes between ${args.sinceSha} and ${args.headSha}. "The diff" in every
 rule below means that range. A finding on pull request code outside it is out of scope for this
-run unless a changed hunk causes it: then it names that hunk in dependsOn.`;
+run${args.evidence === 'worktree' ? ' unless a changed hunk causes it: then it names that hunk in dependsOn.' : '.'}`;
 }
 
 // A receipt answers "was THIS diff reviewed", and its digest can equal the whole PR's (`since` at the

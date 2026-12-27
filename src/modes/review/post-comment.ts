@@ -12,6 +12,7 @@ import { evidenceRef, SEVERITY_LABEL, SEVERITY_ORDER } from '../../core/findings
 import { scrubControl } from '../../core/sanitize';
 import type { StoredReview } from '../../core/types';
 
+import { followUpSentence, sha7 } from './follow-up';
 import type { GateVerdict, GateVerdictRecord } from './gate';
 import { verdictCounts } from './gate';
 import { classifySecurityFinding, type ReviewProfile, stripSecurityTag } from './profile';
@@ -73,6 +74,8 @@ export interface RenderCommentInput {
   receipt: CommentReceipt;
   repoId: string | null;
   reviews: StoredReview[];
+  // The follow-up run's earlier head (./follow-up). The title and the first line then say so.
+  sinceSha?: string;
   trailDir: string;
 }
 
@@ -218,7 +221,12 @@ export function renderReviewComment(input: RenderCommentInput): string {
   const { profile, claudeLayer, reviews, receipt } = input;
   const kind = profile === 'security' ? 'security' : 'review';
   const out: string[] = [];
-  out.push(`## 🔭 ensemble-ai ${kind} — cross-vendor review`);
+  if (input.sinceSha) {
+    out.push(`## 🔭 ensemble-ai ${kind} — cross-vendor follow-up review of the changes since \`${sha7(input.sinceSha)}\`, not the whole pull request`);
+    out.push('', followUpSentence(code(input.headSha), input.sinceSha));
+  } else {
+    out.push(`## 🔭 ensemble-ai ${kind} — cross-vendor review`);
+  }
   out.push('');
   out.push(`\`${code(input.headline)}\``);
   out.push('');

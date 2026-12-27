@@ -45,10 +45,12 @@ const FOLLOW_UP = { hasMerge: false, sinceSha: SINCE };
 const section = (p: string, at: number): string => `diff --git a/${p} b/${p}\nindex 1111111..2222222 100644\n--- a/${p}\n+++ b/${p}\n@@ -${at} +${at} @@\n-old\n+new\n`;
 const PR_DIFF = section('src/a.ts', 10) + section('src/b.ts', 3);
 const FIX = section('src/a.ts', 20);
+// The PR's diff at the EARLIER head: it also touched a file that the fix put back to the base.
+const EARLIER = section('src/a.ts', 10) + section('src/reverted.ts', 5);
 
 const answer = (over: Record<string, unknown> = {}): string => JSON.stringify({ base: SINCE, parents: [1], status: 'ahead', ...over });
 // What the scripted `gh` answers; each test bends one of them.
-let gh: { compare: () => string; meta: () => string; range: () => string };
+let gh: { compare: () => string; earlier: () => string; meta: () => string; range: () => string };
 
 const verdict = (over: Record<string, unknown>): Record<string, unknown> => ({
   anchorSide: 'new', effectiveVerdict: 'agree', file: 'src/a.ts', postableBody: 'The value is stale.', postableClass: 'bug', postableFix: 'keep', postableStatus: 'postable',
@@ -75,12 +77,14 @@ const ghCalls = (): string[] => mockExec.mock.calls.map((c) => ((c[1] ?? []) as 
 const errors = (): string[] => vi.mocked(console.error).mock.calls.map((c) => String(c[0]));
 const printed = (): string => vi.mocked(console.log).mock.calls.join('\n');
 let staged: string[];
+let comments: string[];
 
 let out: string;
 beforeEach(() => {
   out = fs.mkdtempSync(path.join(os.tmpdir(), 'ensemble-cli-follow-up-'));
-  gh = { compare: () => answer(), meta: () => JSON.stringify({ base: BASE, baseRef: 'main', head: HEAD }), range: () => FIX };
+  gh = { compare: () => answer(), earlier: () => EARLIER, meta: () => JSON.stringify({ base: BASE, baseRef: 'main', head: HEAD }), range: () => FIX };
   staged = [];
+  comments = [];
   vi.mocked(runClaudeProducer).mockClear();
   vi.mocked(runIntegrationStage).mockClear();
   mockRun.mockReset().mockResolvedValue(engineResult);
@@ -91,8 +95,10 @@ beforeEach(() => {
     const a = args.join(' ');
     if (cmd !== 'gh') throw new Error(`unexpected exec: ${cmd} ${a}`);
     if (a.includes(`/compare/${BASE}...${HEAD}`)) return PR_DIFF;
+    if (a.includes(`/compare/${BASE}...${SINCE}`)) return gh.earlier();
     if (a.includes('/compare/')) return a.includes('--jq') ? gh.compare() : gh.range();
     if (args[1] === 'graphql') return JSON.stringify({ data: { repository: { pullRequest: null } } });
+    if (args[0] === 'pr' && args[1] === 'comment') return comments.push(String(opts.input)), `${URL}#comment`;
     if (args[0] === 'pr' && args[1] === 'view') return JSON.stringify({ body: 'b', title: 't' });
     if (a.includes('/check-runs')) return JSON.stringify({ check_runs: [] });
     if (a.includes('/status')) return JSON.stringify({ statuses: [] });
@@ -117,11 +123,19 @@ describe('review --since — the reviewed diff', () => {
     gh.range = () => FIX + section('vendor/from-base.ts', 1);
     expect(await review(URL, '--since', 'CCCCCCC')).toBe(0);
     const compares = ghCalls().filter((c) => c.includes('/compare/'));
-    expect(compares).toHaveLength(3); // the PR's own diff, the one JSON read, the range diff
+    expect(compares).toHaveLength(4); // the PR's own diff, the one JSON read, the PR's diff at the earlier head, the range diff
+    expect(compares[2]).toBe(`api repos/octo/widgets/compare/${BASE}...${SINCE} -H Accept: application/vnd.github.diff`);
     expect(compares.filter((c) => c.includes('--jq'))).toEqual([expect.stringContaining(`/compare/ccccccc...${HEAD}`)]);
     expect(compares.at(-1)).toContain(`/compare/${SINCE}...${HEAD}`);
     expect(mockRun.mock.calls[0][0]).toMatchObject({ diffMode: 'pr', diffText: FIX, followUp: FOLLOW_UP, headShaOverride: HEAD });
-    expect(errors()).toContainEqual(expect.stringMatching(/1 file\(s\) in the range are not in the pull request's diff and are NOT reviewed: vendor\/from-base\.ts/));
+    expect(errors()).toContainEqual(expect.stringMatching(/1 file\(s\) in the range are in the pull request's diff neither at ccccccc nor at aaaaaaa, so they came from the base branch and are NOT reviewed: vendor\/from-base\.ts/));
+  });
+
+  it("a file the fix takes out of the PR's head diff is reviewed, not dropped as a base-merge file", async () => {
+    gh.range = () => section('src/reverted.ts', 5);
+    expect(await review(URL, '--since', SINCE)).toBe(0);
+    expect(mockRun.mock.calls[0][0].diffText).toBe(section('src/reverted.ts', 5));
+    expect(errors().join('\n')).not.toContain('NOT reviewed');
   });
 
   it('a merge in the range reaches the prompts', async () => {
@@ -216,8 +230,11 @@ describe('review --since — refusals: exit 3, one line, no review', () => {
     ['an unreadable compare', () => (gh.compare = () => '<html>'), /compare answer since ccccccc is not JSON/],
     ['a failed compare', () => (gh.compare = failing('gh: Not Found (HTTP 404)')), /compare\/ccccccc\.\.\.aaaaaaa` failed: gh: Not Found \(HTTP 404\)/],
     ['a failed range diff', () => (gh.range = failing('gh: HTTP 502')), /failed: gh: HTTP 502/],
-    ['only base-merge files in the range', () => (gh.range = () => section('vendor/from-base.ts', 1)), /no author changes since ccccccc \(the range holds only commits merged from the base branch\)/],
-    ['an empty range diff', () => (gh.range = () => ''), /no author changes since ccccccc/],
+    ['only base-merge files in the range', () => (gh.range = () => section('vendor/from-base.ts', 1)), /no author changes since ccccccc \(every file the range changes came from the base branch\)$/],
+    ['an empty range diff', () => (gh.range = () => ''), /no author changes since ccccccc \(the commits after it change no file\)$/],
+    ["a failed read of the PR's diff at the earlier head", () => (gh.earlier = failing('gh: HTTP 502')), /compare\/bbbbbbb\.\.\.ccccccc` \(diff\) failed: gh: HTTP 502/],
+    // The branch point, or a commit of the base branch: an ancestor of the head, so its compare is "ahead".
+    ['a commit with no change of the PR', () => (gh.earlier = () => ''), /ccccccc is not an earlier head of this pull request: it has no changes against the base$/],
     ['unresolved PR SHAs, which without --since fall back to `gh pr diff`', () => (gh.meta = failing('gh: HTTP 500')), /--since needs the PR's base and head SHAs.*HTTP 500/],
   ])('%s', async (_name, arrange, message) => {
     arrange();
@@ -236,6 +253,33 @@ describe('review --since — refusals: exit 3, one line, no review', () => {
   it('review --help documents it', async () => {
     expect(await main(['review', '--help'])).toBe(0);
     expect(printed()).toContain('--since <sha>');
+  });
+});
+
+describe('review --since — what a person reads', () => {
+  it('--post-comment: the public comment opens as a follow-up, and a whole-PR comment does not', async () => {
+    expect(await review(URL, '--since', SINCE, '--post-comment')).toBe(0);
+    expect(await review(URL, '--post-comment')).toBe(0);
+    expect(comments).toHaveLength(2);
+    const [follow, whole] = comments.map((c) => c.split('\n'));
+    expect(follow[0]).toContain('follow-up review of the changes since `ccccccc`, not the whole pull request');
+    expect(follow[2]).toBe(`Follow-up review at \`${HEAD}\`: only the changes since \`ccccccc\`, not the whole pull request.`);
+    expect(whole[0]).toBe('## 🔭 ensemble-ai review — cross-vendor review');
+    expect(comments[1]).not.toMatch(/ccccccc/);
+  });
+
+  it('coverage-overview.md of a review in parts opens the same way', async () => {
+    const parts = { ceilingBytes: 300, chunks: [{ bytes: 1, files: [], index: 1, label: 'src', promptChars: 1, seats: {} }], maxChunks: 8, omitted: [], schemaVersion: 1 };
+    mockRun.mockImplementation(async (opts) => {
+      fs.mkdirSync(path.join(out, String(opts.runId)), { recursive: true });
+      fs.writeFileSync(path.join(out, String(opts.runId), 'chunks.json'), JSON.stringify(parts));
+      return engineResult;
+    });
+    const overview = (id: string): string => fs.readFileSync(path.join(out, id, 'coverage-overview.md'), 'utf8');
+    await review(URL, '--since', SINCE, '--run-id', 'follow');
+    await review(URL, '--run-id', 'whole');
+    expect(overview('follow').split('\n')[2]).toMatch(/^Follow-up review at `aaaaaaaaaaaa`: only the changes since `ccccccc`, not the whole pull request\./);
+    expect(overview('whole')).not.toMatch(/Follow-up|ccccccc/);
   });
 });
 

@@ -3883,6 +3883,7 @@ function renderCoverageOverview(trail, extra) {
   const junk = trail.omitted.filter((o) => o.reason !== "over-limit");
   out.push(`# Coverage overview \u2014 ${extra.headSha.slice(0, 12)}`);
   out.push("");
+  if (extra.sinceSha) out.push(`${followUpSentence(extra.headSha.slice(0, 12), extra.sinceSha)} Every count below is of those changes.`, "");
   out.push(
     `${extra.totalFiles} changed file(s) \xB7 ${trail.chunks.length} part(s) planned under a ${trail.ceilingBytes.toLocaleString("en-US")}-byte ceiling (max ${trail.maxChunks}) \xB7 ${reviewedParts} part(s) reviewed by at least one seat \xB7 ${reviewedFiles} file(s) read by a seat \xB7 ${junk.length} generated/binary file(s) skipped by kind \xB7 ${overflow.length} file(s) past the part limit (NOT reviewed).`
   );
@@ -4234,6 +4235,7 @@ function acquireDiff(opts) {
 
 // src/modes/review/follow-up.ts
 var sha7 = (sha) => sha.slice(0, 7);
+var followUpSentence = (head, sinceSha) => `Follow-up review at \`${head}\`: only the changes since \`${sha7(sinceSha)}\`, not the whole pull request.`;
 var SINCE_NEEDS_PR_URL = "--since needs a PR bound to a commit: pass the full PR URL (https://github.com/<owner>/<repo>/pull/<N>). A bare --pr <N>, --diff-file, stdin, --staged, --working-tree or a commit range has no PR head to compare with";
 function sinceFlagError(raw, combo = {}) {
   if (combo.security) return "--since is a flag of `review` only";
@@ -4262,17 +4264,23 @@ function readCompareRange(text, since) {
 }
 function sectionPath(f) {
   const header = f.raw.split(/^@@ /m, 1)[0];
+  if (!/^(?:---|\+\+\+|rename from|rename to) /m.test(header)) {
+    const sides = /^diff --git (.+)$/m.exec(header)?.[1] ?? "";
+    const middle = (sides.length - 1) / 2;
+    const [a, b] = [sides.slice(0, middle), sides.slice(middle + 1)];
+    if (a.startsWith("a/") && b === `b/${a.slice(2)}`) return b.slice(2);
+  }
   const quoted = /^\+\+\+ "b\/(.+)"$/m.exec(header) ?? /^--- "a\/(.+)"$/m.exec(header) ?? /^diff --git .+ "b\/(.+)"$/m.exec(header);
   if (!quoted || /^(?:\+\+\+ b\/|rename to [^"])/m.test(header)) return f.path;
   return `"${quoted[1]}"`;
 }
 var renamedFrom = (f) => /^rename from (.+)$/m.exec(f.raw)?.[1].trim();
-function restrictToPrFiles(rangeDiff, prDiff) {
-  const touched = new Set(parseDiffFiles(prDiff).flatMap((f) => [sectionPath(f), renamedFrom(f)]));
+function restrictToPrFiles(rangeDiff, ...prDiffs) {
+  const touched = new Set(prDiffs.flatMap((d) => parseDiffFiles(d)).flatMap((f) => [sectionPath(f), renamedFrom(f)]));
   const out = { diff: "", dropped: [], kept: [] };
   for (const f of parseDiffFiles(rangeDiff)) {
     const path28 = sectionPath(f);
-    if (path28 !== "unknown" && !touched.has(path28)) {
+    if (path28 !== "unknown" && !touched.has(path28) && !touched.has(renamedFrom(f) ?? path28)) {
       out.dropped.push(path28);
       continue;
     }
@@ -4283,18 +4291,19 @@ function restrictToPrFiles(rangeDiff, prDiff) {
 }
 var RANGE_RESTRICTION = ", restricted to the files this pull request changes";
 function followUpClause(args) {
-  const merge = args.hasMerge ? `The range contains a merge of the base branch: a hunk below can hold lines that came from
+  const skeleton = args.follows === "skeleton";
+  const merge = args.hasMerge ? `The range contains a merge of the base branch: ${skeleton ? "the skeleton" : "a hunk below"} can hold lines that came from
 the base and not from the author. Judge those lines only where the author's change depends on them.
 ` : "";
   return `## This is a FOLLOW-UP review of new commits
 
-The diff above is NOT the whole pull request. It holds only what changed between ${args.sinceSha}, an
+The ${skeleton ? "skeleton" : "diff"} above is NOT the whole pull request. It holds only what changed between ${args.sinceSha}, an
 earlier head of this pull request that was already reviewed, and ${args.headSha}, in the files this pull
 request changes. Most of these commits are FIXES the author made in answer to review comments.
 The rest of the pull request is context, not the change under review.
 ${merge}
 Fix commits are the least-reviewed code in a pull request. Review each changed hunk as NEW code,
-and answer these questions before the method below:
+and answer these questions before ${skeleton ? '"What to look for"' : "the method"} below:
 - What did the fix WIDEN or NARROW? List what else now matches a widened condition (a broader error
   class, a looser filter, a new early return), and what no longer reaches the code behind a
   narrowed one.
@@ -4312,7 +4321,7 @@ the pull request.`;
 function followUpGateNote(args) {
   return `FOLLOW-UP RUN: this run reviewed only the changes between ${args.sinceSha} and ${args.headSha}. "The diff" in every
 rule below means that range. A finding on pull request code outside it is out of scope for this
-run unless a changed hunk causes it: then it names that hunk in dependsOn.`;
+run${args.evidence === "worktree" ? " unless a changed hunk causes it: then it names that hunk in dependsOn." : "."}`;
 }
 var FOLLOW_UP_NO_RECEIPT = "a follow-up review (--since) saw only the new commits, so it cannot answer for the whole pull request";
 
@@ -8938,7 +8947,7 @@ ${args.scope}
 
 ${args.skeleton}${args.followUp ? `
 
-${followUpClause({ ...args.followUp, headSha: args.headSha })}` : ""}${args.directive ? directiveClause(args.directive) : ""}${args.intent ? intentClause(args.intent) : ""}
+${followUpClause({ ...args.followUp, follows: "skeleton", headSha: args.headSha })}` : ""}${args.directive ? directiveClause(args.directive) : ""}${args.intent ? intentClause(args.intent) : ""}
 
 ${UNTRUSTED_INSTRUCTIONS_CLAUSE}${companionsClause()}${args.conventionsPath ? conventionsFileClause(args.conventionsPath) : ""}${history}
 
@@ -10973,7 +10982,7 @@ function renderSummaryBody(input) {
     "## \u{1F52D} ensemble-ai \u2014 cross-vendor review",
     STAGE_MARKER,
     "",
-    input.sinceSha ? `Follow-up review at \`${headSha}\`: only the changes since \`${sha7(input.sinceSha)}\`, not the whole pull request. By ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.` : `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.`,
+    input.sinceSha ? `${followUpSentence(headSha, input.sinceSha)} By ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.` : `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.`,
     "",
     `- **${bugs}** verified bug(s) commented inline`,
     ...docs > 0 ? [`- **${docs}** wrong doc(s) or comment(s), commented inline`] : [],
@@ -11351,7 +11360,7 @@ reviewed the SAME diff INDEPENDENTLY. You are given, per finding, the reviewer's
 EXACT cited diff hunk from the pinned packet the reviewers saw. Review-only: do NOT propose
 edits.${opts.followUp ? `
 
-${followUpGateNote(opts.followUp)}
+${followUpGateNote({ ...opts.followUp, evidence: gateEvidence })}
 
 ` : " "}Do TWO jobs:
 
@@ -11956,7 +11965,7 @@ function reconcileGateVerdicts(findings, parsed, opts = {}) {
         downgradeReason: "pre-existing",
         effectiveVerdict: "unverified",
         rawVerdict,
-        reason: `pre-existing: the cited code is outside this diff and the gate named no hunk of the change it depends on \u2014 true at the head, not caused by this PR (a rebase or the base branch may already carry the fix) \u2014 ${e.reason || "no reason given"}`,
+        reason: `${opts.sinceSha ? `outside the follow-up range: the cited code is not in the changes since ${sha7(opts.sinceSha)} and the gate named no hunk of them it depends on \u2014 it is from this pull request's earlier commits or from the base branch, which this run did not review` : "pre-existing: the cited code is outside this diff and the gate named no hunk of the change it depends on \u2014 true at the head, not caused by this PR (a rebase or the base branch may already carry the fix)"} \u2014 ${e.reason || "no reason given"}`,
         scope,
         ...premise ? { premise } : {}
       };
@@ -12237,6 +12246,7 @@ async function runGate(opts) {
     // The scope rule (trail v11) reads the same pinned facts the hunk resolver does.
     packetHunks,
     changedFiles,
+    ...followUp ? { sinceSha: followUp.sinceSha } : {},
     // "What this PR changes" is the pinned packet's `changedFiles` — EVERY path the change
     // touches, including files coverage omitted over the ceiling — not merely the hunks that fit
     // the packet: the lens reads the whole tree, and its two sites are verified verbatim at
@@ -14527,7 +14537,9 @@ function rerenderOverview(baseDir, runId, headSha, gateCounts, log) {
     const trail = readTrailJson(baseDir, runId, CHUNKS_TRAIL_FILE);
     if (!trail || !Array.isArray(trail.chunks)) return;
     const totalFiles = trail.chunks.reduce((n, c) => n + c.files.length, 0) + trail.omitted.length;
-    writeTrailFile(baseDir, runId, "coverage-overview.md", renderCoverageOverview(trail, { ...gateCounts ? { gateCounts } : {}, headSha, totalFiles }));
+    const packet = readGatePacket(baseDir, runId, headSha);
+    const since = packet.ok && packet.sinceSha ? { sinceSha: packet.sinceSha } : {};
+    writeTrailFile(baseDir, runId, "coverage-overview.md", renderCoverageOverview(trail, { ...gateCounts ? { gateCounts } : {}, headSha, ...since, totalFiles }));
   } catch (e) {
     log(`reseat: coverage-overview.md could not be re-rendered (${e.message})`);
   }
@@ -15168,7 +15180,12 @@ function renderReviewComment(input) {
   const { profile, claudeLayer, reviews, receipt } = input;
   const kind = profile === "security" ? "security" : "review";
   const out = [];
-  out.push(`## \u{1F52D} ensemble-ai ${kind} \u2014 cross-vendor review`);
+  if (input.sinceSha) {
+    out.push(`## \u{1F52D} ensemble-ai ${kind} \u2014 cross-vendor follow-up review of the changes since \`${sha7(input.sinceSha)}\`, not the whole pull request`);
+    out.push("", followUpSentence(code(input.headSha), input.sinceSha));
+  } else {
+    out.push(`## \u{1F52D} ensemble-ai ${kind} \u2014 cross-vendor review`);
+  }
   out.push("");
   out.push(`\`${code(input.headline)}\``);
   out.push("");
@@ -15709,7 +15726,8 @@ Options:
                         PR head, cut to the files the PR changes, with questions aimed at fix
                         commits. Everything else stays bound to the PR. Needs the full PR URL.
                         Refused when the history was rewritten since <sha>, when nothing is new,
-                        and with --holistic or --product-docs. Mints no receipt.
+                        when <sha> has no changes against the base (the branch point), and with
+                        --holistic or --product-docs. Mints no receipt.
   --reviewers <ids>     comma-separated reviewer ids to subset the roster
                         (default: codex,grok,claude \u2014 claude is a valid id; "claude" alone
                         runs a CLAUDE-ONLY review: Opus reviewer + lens + gate, no
@@ -16083,21 +16101,27 @@ function resolveFollowUp(a) {
     console.error(`ensemble-ai ${a.cmd}: ${why}`);
     return { code: 3 };
   };
-  const label2 = `gh api repos/${a.repoSlug}/compare/${sha7(a.since)}...${sha7(a.headSha)}`;
-  const compare = (from, how) => capture("gh", ["api", `repos/${a.repoSlug}/compare/${from}...${a.headSha}`, ...how], a.cwd);
-  const answer = compare(a.since, ["--jq", COMPARE_RANGE_JQ]);
-  if (!answer.ok) return fail(`\`${label2}\` failed: ${answer.error}`);
+  const label2 = (from, to) => `\`gh api repos/${a.repoSlug}/compare/${sha7(from)}...${sha7(to)}\``;
+  const compare = (from, to, how) => capture("gh", ["api", `repos/${a.repoSlug}/compare/${from}...${to}`, ...how], a.cwd);
+  const asDiff = ["-H", "Accept: application/vnd.github.diff"];
+  const answer = compare(a.since, a.headSha, ["--jq", COMPARE_RANGE_JQ]);
+  if (!answer.ok) return fail(`${label2(a.since, a.headSha)} failed: ${answer.error}`);
   const followUp = readCompareRange(answer.text, a.since);
   if ("error" in followUp) return fail(followUp.error);
-  const rangeDiff = compare(followUp.sinceSha, ["-H", "Accept: application/vnd.github.diff"]);
-  if (!rangeDiff.ok) return fail(`\`${label2}\` (diff) failed: ${rangeDiff.error}`);
-  const { diff, dropped, kept } = restrictToPrFiles(rangeDiff.text, a.prDiff);
-  const at = sha7(followUp.sinceSha);
-  if (!diff.trim()) return fail(`no author changes since ${at} (the range holds only commits merged from the base branch)`);
+  const { sinceSha } = followUp;
+  const at = sha7(sinceSha);
+  const earlier = compare(a.prBaseSha, sinceSha, asDiff);
+  if (!earlier.ok) return fail(`${label2(a.prBaseSha, sinceSha)} (diff) failed: ${earlier.error}`);
+  if (!earlier.text.trim()) return fail(`${at} is not an earlier head of this pull request: it has no changes against the base`);
+  const rangeDiff = compare(sinceSha, a.headSha, asDiff);
+  if (!rangeDiff.ok) return fail(`${label2(sinceSha, a.headSha)} (diff) failed: ${rangeDiff.error}`);
+  const { diff, dropped, kept } = restrictToPrFiles(rangeDiff.text, a.prDiff, earlier.text);
+  if (!diff.trim())
+    return fail(`no author changes since ${at} (${dropped.length > 0 ? "every file the range changes came from the base branch" : "the commits after it change no file"})`);
   console.error(`\xB7 follow-up review: ${kept.length} of the pull request's files changed since ${at}${followUp.hasMerge ? " \xB7 the range contains a merge" : ""}`);
   if (dropped.length > 0)
     console.error(
-      `\xB7 follow-up review: ${dropped.length} file(s) in the range are not in the pull request's diff and are NOT reviewed: ${dropped.slice(0, 10).map(scrubControl).join(", ")}${dropped.length > 10 ? ` \u2026 +${dropped.length - 10} more` : ""}`
+      `\xB7 follow-up review: ${dropped.length} file(s) in the range are in the pull request's diff neither at ${at} nor at ${sha7(a.headSha)}, so they came from the base branch and are NOT reviewed: ${dropped.slice(0, 10).map(scrubControl).join(", ")}${dropped.length > 10 ? ` \u2026 +${dropped.length - 10} more` : ""}`
     );
   return { diffText: diff, followUp, prDiffText: a.prDiff };
 }
@@ -16155,7 +16179,7 @@ function resolveSource(selection, cwd, stdinContent, cmd = "review", since) {
           if ("code" in r2) return r2;
           const bound = { ...r2, conventionsCtx: { ref: baseSha, repoSlug }, prBaseSha: baseSha, ...baseRef ? { prBaseRef: baseRef } : {} };
           if (since === void 0) return bound;
-          const range = resolveFollowUp({ cmd, cwd, headSha, prDiff: r2.diffText, repoSlug, since });
+          const range = resolveFollowUp({ cmd, cwd, headSha, prBaseSha: baseSha, prDiff: r2.diffText, repoSlug, since });
           return "code" in range ? range : { ...bound, ...range };
         }
         if (since !== void 0) {
@@ -17273,6 +17297,7 @@ async function runReviewPipeline(input) {
           renderCoverageOverview(trail, {
             ...claudeLayer ? { gateCounts: verdictCounts(gateRecords) } : {},
             headSha: result.acquired.headSha,
+            ...source.followUp ? { sinceSha: source.followUp.sinceSha } : {},
             totalFiles: result.acquired.coverage.totalFiles
           })
         );
@@ -17326,6 +17351,7 @@ async function runReviewPipeline(input) {
           },
           repoId: result.acquired.repoId,
           reviews: result.reviews,
+          ...source.followUp ? { sinceSha: source.followUp.sinceSha } : {},
           trailDir
         }),
         trailDir

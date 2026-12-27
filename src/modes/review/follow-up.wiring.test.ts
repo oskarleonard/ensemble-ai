@@ -28,7 +28,8 @@ const HEAD = 'a'.repeat(40);
 const SINCE = 'c'.repeat(40);
 const FOLLOW_UP: FollowUp = { hasMerge: true, sinceSha: SINCE };
 const CLAUSE = followUpClause({ ...FOLLOW_UP, headSha: HEAD });
-const undo = (prompt: string): string => prompt.replace(`\n\n${CLAUSE}`, '').replaceAll(`${SINCE}...${HEAD}\`${RANGE_RESTRICTION}`, `${BASE}...${HEAD}\``).replaceAll(`${SINCE}...${HEAD}${RANGE_RESTRICTION}`, `${BASE}...${HEAD}`);
+const INTEGRATION_CLAUSE = followUpClause({ ...FOLLOW_UP, follows: 'skeleton', headSha: HEAD });
+const undo = (prompt: string): string => prompt.replace(`\n\n${CLAUSE}`, '').replace(`\n\n${INTEGRATION_CLAUSE}`, '').replaceAll(`${SINCE}...${HEAD}\`${RANGE_RESTRICTION}`, `${BASE}...${HEAD}\``).replaceAll(`${SINCE}...${HEAD}${RANGE_RESTRICTION}`, `${BASE}...${HEAD}`);
 const count = (text: string, needle: string): number => text.split(needle).length - 1;
 
 // Over the 200-character floor, so a whole-PR control run reviews it too.
@@ -175,7 +176,10 @@ describe('the integration seat', () => {
 
   it('gets the clause after the skeleton, the true range, and nothing else', () => {
     const follow = renderIntegrationPrompt({ ...args, followUp: FOLLOW_UP });
-    expect(follow).toContain(`${args.skeleton}\n\n${CLAUSE}\n\n`);
+    expect(follow).toContain(`${args.skeleton}\n\n${INTEGRATION_CLAUSE}\n\n`);
+    // The words point at headings this prompt has.
+    expect(follow).toMatch(/^## The whole change as a skeleton$[\s\S]*^The skeleton above is NOT[\s\S]*"What to look for" below:[\s\S]*^## What to look for/m);
+    expect(follow).not.toMatch(/diff above|the method below/);
     expect(follow).not.toContain(BASE);
     expect(undo(follow)).toBe(renderIntegrationPrompt(args));
   });
@@ -183,19 +187,21 @@ describe('the integration seat', () => {
   it('the stage hands it over', async () => {
     const prompts: string[] = [];
     await runIntegrationStage({ baseDir: out, baseSha: BASE, config: CFG, expectedHeadSha: HEAD, followUp: FOLLOW_UP, run: async (p) => (prompts.push(p), ok()), runId: 'r', scope: args.scope, skeleton: args.skeleton, worktree: cwd });
-    expect(count(prompts[0], CLAUSE)).toBe(1);
+    expect(count(prompts[0], INTEGRATION_CLAUSE)).toBe(1);
   });
 });
 
 describe('the gate', () => {
-  it('gets the scope note before its two jobs, and nothing else', () => {
+  it.each(['packet', 'worktree'] as const)('on %s evidence it gets the scope note before its two jobs, and nothing else', (evidence) => {
     const { findings, injections } = prepareGateFindings(
       [{ findings: [{ body: 'b', confidence: 'high', evidence: { file: 'src/x.ts', line: 2 }, id: 'f1', severity: 'high', title: 't' }], ok: true, summary: '', voiceId: 'codex' }],
       parsePacketHunks(DIFF)
     );
-    const note = followUpGateNote({ headSha: HEAD, sinceSha: SINCE });
-    const follow = renderGatePrompt(findings, injections, 'worktree', { followUp: { headSha: HEAD, sinceSha: SINCE } });
+    const note = followUpGateNote({ evidence, headSha: HEAD, sinceSha: SINCE });
+    const follow = renderGatePrompt(findings, injections, evidence, { followUp: { headSha: HEAD, sinceSha: SINCE } });
     expect(follow).toContain(`do NOT propose\nedits.\n\n${note}\n\nDo TWO jobs:\n`);
-    expect(follow.replace(`\n\n${note}\n\n`, ' ')).toBe(renderGatePrompt(findings, injections, 'worktree'));
+    expect(follow.replace(`\n\n${note}\n\n`, ' ')).toBe(renderGatePrompt(findings, injections, evidence));
+    // Never a field this prompt does not define.
+    expect(follow.includes('dependsOn')).toBe(evidence === 'worktree');
   });
 });

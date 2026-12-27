@@ -199,6 +199,14 @@ describe('renderCoverageOverview — the one page a human reads first', () => {
     expect(md).toContain('## Skipped by kind (generated / binary)');
     expect(md).toContain('- gen/ent/x.go (generated)');
   });
+
+  it('on a follow-up run it says so before any count, and adds nothing else', () => {
+    const extra = { headSha: 'abcdef1234567890', totalFiles: 5 };
+    const whole = renderCoverageOverview(trail, extra).split('\n');
+    const follow = renderCoverageOverview(trail, { ...extra, sinceSha: '1234567890abcdef' }).split('\n');
+    expect(follow.slice(0, 5)).toEqual([whole[0], '', 'Follow-up review at `abcdef123456`: only the changes since `1234567`, not the whole pull request. Every count below is of those changes.', '', whole[2]]);
+    expect(follow.slice(4)).toEqual(whole.slice(2));
+  });
 });
 
 describe('planChunks — first-fit over open parts, distinct labels', () => {

@@ -14,7 +14,7 @@ import type { VoiceRunResult } from '../brainstorm/voices';
 import { RANGE_RESTRICTION } from './follow-up';
 import { persistGatePacket } from './gate-hunks';
 import type { RegateOptions, RegateResult } from './regate';
-import { readSeatArtifacts, ReseatLockedError, reseatRefusal, runReseat, splitWorktreePrompt } from './reseat';
+import { readSeatArtifacts, rerenderOverview, ReseatLockedError, reseatRefusal, runReseat, splitWorktreePrompt } from './reseat';
 import {
   qualifyGrokSeat,
   WORKTREE_SUFFIX_HEADER,
@@ -991,6 +991,17 @@ describe('runReseat — a seat whose run was in parts is retried part by part an
     expect(art.parts?.map((p) => [p.index, p.label, p.prompt])).toEqual([[1, 'backend', 'PART 1 PROMPT\n'], [2, 'web', 'PART 2 PROMPT\n']]);
     fs.rmSync(path.join(reviewDir(base, runId), 'prompt.grok.c2.md'));
     expect(readSeatArtifacts(base, runId, 'grok')).toEqual({ error: expect.stringContaining('prompt.grok.c2.md') });
+  });
+
+  it('a re-rendered overview of a follow-up run still says it is one, from the pinned packet', () => {
+    const { base, runId } = seedPartsRun();
+    const overview = (): string => {
+      rerenderOverview(base, runId, RUN_HEAD, undefined, () => {});
+      return fs.readFileSync(path.join(reviewDir(base, runId), 'coverage-overview.md'), 'utf8');
+    };
+    expect(overview()).not.toContain('Follow-up');
+    persistGatePacket(base, runId, { diff: GATE_DIFF, headSha: RUN_HEAD, sinceSha: SINCE });
+    expect(overview()).toContain(`only the changes since \`${SINCE.slice(0, 7)}\`, not the whole pull request`);
   });
 
   it("a follow-up run in parts: the re-run part's preamble names the pinned range, never the PR base", async () => {

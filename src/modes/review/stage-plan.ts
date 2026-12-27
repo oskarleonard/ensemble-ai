@@ -2,7 +2,7 @@ import { SEVERITIES, type Severity } from '../../core/types';
 import { scrubControl } from '../../core/sanitize';
 
 import type { GateVerdictRecord } from './gate';
-import { sha7 } from './follow-up';
+import { followUpSentence } from './follow-up';
 import { type Hunk, resolveFindingHunk } from './gate-hunks';
 import { containsFenceLine, type PostableSuggestion } from './gate-postable';
 import { meetsInlineFloor, type PostingPosture } from './posting-config';
@@ -381,7 +381,7 @@ export function renderSummaryBody(input: SummaryBodyInput): string {
     STAGE_MARKER,
     '',
     input.sinceSha
-      ? `Follow-up review at \`${headSha}\`: only the changes since \`${sha7(input.sinceSha)}\`, not the whole pull request. By ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(', ')}.`
+      ? `${followUpSentence(headSha, input.sinceSha)} By ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(', ')}.`
       : `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(', ')}.`,
     '',
     `- **${bugs}** verified bug(s) commented inline`,

@@ -547,7 +547,7 @@ export function renderGatePrompt(
   return `You are the VERIFIED GATE for a multi-model CODE REVIEW. Several AI reviewers each
 reviewed the SAME diff INDEPENDENTLY. You are given, per finding, the reviewer's claim AND the
 EXACT cited diff hunk from the pinned packet the reviewers saw. Review-only: do NOT propose
-edits.${opts.followUp ? `\n\n${followUpGateNote(opts.followUp)}\n\n` : ' '}Do TWO jobs:
+edits.${opts.followUp ? `\n\n${followUpGateNote({ ...opts.followUp, evidence: gateEvidence })}\n\n` : ' '}Do TWO jobs:
 
 1) SYNTHESIZE the reviews (prose): dedupe the same issue across reviewers; AGREEMENTS = a
    finding ≥2 reviewers independently raised; DISAGREEMENTS = a one-reviewer or conflicting

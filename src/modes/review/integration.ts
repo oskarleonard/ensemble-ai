@@ -64,7 +64,7 @@ ${args.scope}
 
 ## The whole change as a skeleton
 
-${args.skeleton}${args.followUp ? `\n\n${followUpClause({ ...args.followUp, headSha: args.headSha })}` : ''}${args.directive ? directiveClause(args.directive) : ''}${args.intent ? intentClause(args.intent) : ''}
+${args.skeleton}${args.followUp ? `\n\n${followUpClause({ ...args.followUp, follows: 'skeleton', headSha: args.headSha })}` : ''}${args.directive ? directiveClause(args.directive) : ''}${args.intent ? intentClause(args.intent) : ''}
 
 ${UNTRUSTED_INSTRUCTIONS_CLAUSE}${companionsClause()}${args.conventionsPath ? conventionsFileClause(args.conventionsPath) : ''}${history}
 

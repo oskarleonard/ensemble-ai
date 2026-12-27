@@ -141,6 +141,20 @@ describe('postTargetFromSelection', () => {
 });
 
 describe('renderReviewComment', () => {
+  // The comment is public at once, and most readers stop at the title.
+  it('a follow-up run says so in the title and the first line, and changes nothing else', () => {
+    const whole = renderReviewComment(renderInput()).split('\n');
+    const follow = renderReviewComment(renderInput({ sinceSha: '1234567890abcdef' })).split('\n');
+    expect(whole[0]).toBe('## 🔭 ensemble-ai review — cross-vendor review');
+    expect(follow.slice(0, 4)).toEqual([
+      '## 🔭 ensemble-ai review — cross-vendor follow-up review of the changes since `1234567`, not the whole pull request',
+      '',
+      'Follow-up review at `abc1234`: only the changes since `1234567`, not the whole pull request.',
+      '',
+    ]);
+    expect(follow.slice(4)).toEqual(whole.slice(2));
+  });
+
   it('renders the full comment: synthesis + gate verdicts + per-reviewer findings + footer', () => {
     const body = renderReviewComment(renderInput());
     // header + headline

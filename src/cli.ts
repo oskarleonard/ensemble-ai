@@ -278,7 +278,8 @@ Options:
                         PR head, cut to the files the PR changes, with questions aimed at fix
                         commits. Everything else stays bound to the PR. Needs the full PR URL.
                         Refused when the history was rewritten since <sha>, when nothing is new,
-                        and with --holistic or --product-docs. Mints no receipt.
+                        when <sha> has no changes against the base (the branch point), and with
+                        --holistic or --product-docs. Mints no receipt.
   --reviewers <ids>     comma-separated reviewer ids to subset the roster
                         (default: codex,grok,claude — claude is a valid id; "claude" alone
                         runs a CLAUDE-ONLY review: Opus reviewer + lens + gate, no
@@ -756,6 +757,7 @@ function resolveFollowUp(a: {
   cmd: string;
   cwd: string;
   headSha: string;
+  prBaseSha: string;
   prDiff: string;
   repoSlug: string;
   since: string;
@@ -764,22 +766,30 @@ function resolveFollowUp(a: {
     console.error(`ensemble-ai ${a.cmd}: ${why}`);
     return { code: 3 };
   };
-  const label = `gh api repos/${a.repoSlug}/compare/${sha7(a.since)}...${sha7(a.headSha)}`;
-  const compare = (from: string, how: string[]): ReturnType<typeof capture> =>
-    capture('gh', ['api', `repos/${a.repoSlug}/compare/${from}...${a.headSha}`, ...how], a.cwd);
-  const answer = compare(a.since, ['--jq', COMPARE_RANGE_JQ]);
-  if (!answer.ok) return fail(`\`${label}\` failed: ${answer.error}`);
+  const label = (from: string, to: string): string => `\`gh api repos/${a.repoSlug}/compare/${sha7(from)}...${sha7(to)}\``;
+  const compare = (from: string, to: string, how: string[]): ReturnType<typeof capture> =>
+    capture('gh', ['api', `repos/${a.repoSlug}/compare/${from}...${to}`, ...how], a.cwd);
+  const asDiff = ['-H', 'Accept: application/vnd.github.diff'];
+  const answer = compare(a.since, a.headSha, ['--jq', COMPARE_RANGE_JQ]);
+  if (!answer.ok) return fail(`${label(a.since, a.headSha)} failed: ${answer.error}`);
   const followUp = readCompareRange(answer.text, a.since);
   if ('error' in followUp) return fail(followUp.error);
-  const rangeDiff = compare(followUp.sinceSha, ['-H', 'Accept: application/vnd.github.diff']);
-  if (!rangeDiff.ok) return fail(`\`${label}\` (diff) failed: ${rangeDiff.error}`);
-  const { diff, dropped, kept } = restrictToPrFiles(rangeDiff.text, a.prDiff);
-  const at = sha7(followUp.sinceSha);
-  if (!diff.trim()) return fail(`no author changes since ${at} (the range holds only commits merged from the base branch)`);
+  const { sinceSha } = followUp;
+  const at = sha7(sinceSha);
+  // The PR's diff at the EARLIER head. Empty: `since` is the branch point or a commit of the base
+  // branch, and the range from there is the whole pull request.
+  const earlier = compare(a.prBaseSha, sinceSha, asDiff);
+  if (!earlier.ok) return fail(`${label(a.prBaseSha, sinceSha)} (diff) failed: ${earlier.error}`);
+  if (!earlier.text.trim()) return fail(`${at} is not an earlier head of this pull request: it has no changes against the base`);
+  const rangeDiff = compare(sinceSha, a.headSha, asDiff);
+  if (!rangeDiff.ok) return fail(`${label(sinceSha, a.headSha)} (diff) failed: ${rangeDiff.error}`);
+  const { diff, dropped, kept } = restrictToPrFiles(rangeDiff.text, a.prDiff, earlier.text);
+  if (!diff.trim())
+    return fail(`no author changes since ${at} (${dropped.length > 0 ? 'every file the range changes came from the base branch' : 'the commits after it change no file'})`);
   console.error(`· follow-up review: ${kept.length} of the pull request's files changed since ${at}${followUp.hasMerge ? ' · the range contains a merge' : ''}`);
   if (dropped.length > 0)
     console.error(
-      `· follow-up review: ${dropped.length} file(s) in the range are not in the pull request's diff and are NOT reviewed: ${dropped.slice(0, 10).map(clean).join(', ')}${dropped.length > 10 ? ` … +${dropped.length - 10} more` : ''}`
+      `· follow-up review: ${dropped.length} file(s) in the range are in the pull request's diff neither at ${at} nor at ${sha7(a.headSha)}, so they came from the base branch and are NOT reviewed: ${dropped.slice(0, 10).map(clean).join(', ')}${dropped.length > 10 ? ` … +${dropped.length - 10} more` : ''}`
     );
   return { diffText: diff, followUp, prDiffText: a.prDiff };
 }
@@ -909,7 +919,7 @@ function resolveSource(
           if ('code' in r) return r;
           const bound = { ...r, conventionsCtx: { ref: baseSha, repoSlug }, prBaseSha: baseSha, ...(baseRef ? { prBaseRef: baseRef } : {}) };
           if (since === undefined) return bound;
-          const range = resolveFollowUp({ cmd, cwd, headSha, prDiff: r.diffText, repoSlug, since });
+          const range = resolveFollowUp({ cmd, cwd, headSha, prBaseSha: baseSha, prDiff: r.diffText, repoSlug, since });
           return 'code' in range ? range : { ...bound, ...range };
         }
         if (since !== undefined) {
@@ -2569,6 +2579,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
           renderCoverageOverview(trail, {
             ...(claudeLayer ? { gateCounts: verdictCounts(gateRecords) } : {}),
             headSha: result.acquired.headSha,
+            ...(source.followUp ? { sinceSha: source.followUp.sinceSha } : {}),
             totalFiles: result.acquired.coverage.totalFiles,
           })
         );
@@ -2654,6 +2665,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
           },
           repoId: result.acquired.repoId,
           reviews: result.reviews,
+          ...(source.followUp ? { sinceSha: source.followUp.sinceSha } : {}),
           trailDir,
         }),
         trailDir

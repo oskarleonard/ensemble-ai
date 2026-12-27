@@ -116,6 +116,20 @@ describe('reconcile — an out-of-diff agree/partial without a resolving depende
     expect(r.scope).toEqual({ dependsOn: null, kind: 'pre-existing' });
   });
 
+  // On a follow-up run the untouched file may be this PR's own earlier code, so "not caused by this PR"
+  // would be false. Only the words change: the verdict, the downgrade and the scope are the same.
+  it('on a follow-up run the stored reason names the range, and nothing else moves', () => {
+    const [whole] = reconcileGateVerdicts([outOfDiff], envelope('agree'), worktree).records;
+    const [follow] = reconcileGateVerdicts([outOfDiff], envelope('agree'), { ...worktree, sinceSha: 'c'.repeat(40) }).records;
+    expect(whole.reason).toBe(
+      'pre-existing: the cited code is outside this diff and the gate named no hunk of the change it depends on — true at the head, not caused by this PR (a rebase or the base branch may already carry the fix) — grounded in the tree'
+    );
+    expect(follow.reason).toBe(
+      "outside the follow-up range: the cited code is not in the changes since ccccccc and the gate named no hunk of them it depends on — it is from this pull request's earlier commits or from the base branch, which this run did not review — grounded in the tree"
+    );
+    expect({ ...follow, reason: whole.reason }).toEqual(whole);
+  });
+
   it('partial with "dependsOn": "none" is demoted the same way', () => {
     const { records } = reconcileGateVerdicts([outOfDiff], envelope('partial', { dependsOn: 'none', ops: [] }), worktree);
     expect(records[0].effectiveVerdict).toBe('unverified');

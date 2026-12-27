@@ -1020,6 +1020,9 @@ export function reconcileGateVerdicts(
     // absent ⇒ every scope is 'unknown' and nothing is demoted — the pre-v11 behavior.
     packetHunks?: ReadonlyMap<string, Hunk[]>;
     changedFiles?: ReadonlySet<string>;
+    // Set on a follow-up run (follow-up.ts): a file outside the range can be this PR's own earlier
+    // code, so the stored reason of a demotion must not call it "not caused by this PR".
+    sinceSha?: string;
   } = {}
 ): { records: GateVerdictRecord[]; warnings: string[] } {
   const gateEvidence: EvidenceClass = opts.gateEvidence ?? 'packet';
@@ -1166,7 +1169,11 @@ export function reconcileGateVerdicts(
         downgradeReason: 'pre-existing',
         effectiveVerdict: 'unverified',
         rawVerdict,
-        reason: `pre-existing: the cited code is outside this diff and the gate named no hunk of the change it depends on — true at the head, not caused by this PR (a rebase or the base branch may already carry the fix) — ${e.reason || 'no reason given'}`,
+        reason: `${
+          opts.sinceSha
+            ? `outside the follow-up range: the cited code is not in the changes since ${sha7(opts.sinceSha)} and the gate named no hunk of them it depends on — it is from this pull request's earlier commits or from the base branch, which this run did not review`
+            : 'pre-existing: the cited code is outside this diff and the gate named no hunk of the change it depends on — true at the head, not caused by this PR (a rebase or the base branch may already carry the fix)'
+        } — ${e.reason || 'no reason given'}`,
         scope,
         ...(premise ? { premise } : {}),
       };
@@ -1768,6 +1775,7 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
     // The scope rule (trail v11) reads the same pinned facts the hunk resolver does.
     packetHunks,
     changedFiles,
+    ...(followUp ? { sinceSha: followUp.sinceSha } : {}),
     // "What this PR changes" is the pinned packet's `changedFiles` — EVERY path the change
     // touches, including files coverage omitted over the ceiling — not merely the hunks that fit
     // the packet: the lens reads the whole tree, and its two sites are verified verbatim at

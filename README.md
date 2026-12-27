@@ -367,26 +367,35 @@ ensemble-ai review https://github.com/o/r/pull/7 --since 1a2b3c4 --repo ~/code/r
 ```
 
 `<sha>` is an earlier head of the PR that was already reviewed (7 to 40 hex). The reviewed diff is
-`git diff <since>...<head>`, cut to the files the PR's own diff touches, so files that only a merge of the
-base branch brought in are dropped (and named on stderr). Every seat is told that the diff is not the whole
-pull request, and gets questions aimed at fix commits: what the fix widened or narrowed, which existing
-state it meets, what it moved, which siblings it missed, and which test covers it. The gate is told the
-same scope.
+`git diff <since>...<head>`, cut to the pull request's files: every file in the PR's diff at the head or at
+`<sha>`. A file that the new commits revert or delete is therefore still reviewed. A file in neither diff
+came in with a merge of the base branch: it is dropped and named on stderr.
+
+Every seat is told that the diff is not the whole pull request, and gets questions aimed at fix commits:
+what the fix widened or narrowed, which existing state it meets, what it moved, which siblings it missed,
+and which test covers it. The gate is told the same scope.
 
 - **Everything else stays bound to the PR**: the head, the base (conventions, the settler's control run),
   the worktree, the discussion, the CI evidence, and where `--stage` / `--post-comment` post.
 - **It never falls back to a whole-PR review.** Exit `3` with one line when the source is not a full PR URL,
-  when nothing is new, when the history was rewritten since `<sha>` (run a full review), when the range holds
-  only commits merged from the base branch, and when a GitHub read fails.
+  when nothing is new, when the history was rewritten since `<sha>` (run a full review), when every file in
+  the range came from the base branch, and when a GitHub read fails.
+- **What the engine checks about `<sha>`**: it is an ancestor of the head, and it has changes against the
+  base. The branch point and a commit of the base branch have none, so they are refused (exit `3`). The
+  engine cannot prove that `<sha>` was ever the head of the PR, or that anyone reviewed it: that is your claim.
 - **Refused with `--holistic` and `--product-docs`**: those seats judge the change as a whole.
 - **No receipt.** The seats read a part of the pull request, so the run cannot answer for all of it.
 - **The trail** records `sinceSha` in `packet.gate.json`, `prompt.claude.json`, `evidence-manifest.json` and the
   `--stage` JSON line. `regate` and `reseat` read it from there, so a healed run keeps its scope.
+- **The gate's scope.** With `--repo`, the host demotes a finding on a file outside the range that no
+  changed line causes, and the stored reason says that this run did not review that code. Inside a file the
+  range touches, only the gate's prompt holds the scope: the host demotes nothing there.
+- **Every page says it is a follow-up**: the `--post-comment` title and first line, the staged summary, and
+  `coverage-overview.md` name the earlier head and say "not the whole pull request".
 - **`--stage`** puts a finding in the summary body when its line is not in the PR's own diff (the fix put the
-  line back to the base's content), because GitHub refuses a comment there. The staged summary says it is a
-  follow-up and names the earlier head. A follow-up never replaces an unsubmitted pending review from an
-  earlier run, because it does not hold that run's findings: staging fails with one line, and you submit or
-  discard the earlier review first.
+  line back to the base's content), because GitHub refuses a comment there. A follow-up never replaces an
+  unsubmitted pending review from an earlier run, because it does not hold that run's findings: staging
+  fails with one line, and you submit or discard the earlier review first.
 
 ### Healing a run — `regate` and `reseat`
 

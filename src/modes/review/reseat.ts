@@ -926,7 +926,10 @@ export function rerenderOverview(baseDir: string, runId: string, headSha: string
     const trail = readTrailJson<ChunksTrail>(baseDir, runId, CHUNKS_TRAIL_FILE);
     if (!trail || !Array.isArray(trail.chunks)) return;
     const totalFiles = trail.chunks.reduce((n, c) => n + c.files.length, 0) + trail.omitted.length;
-    writeTrailFile(baseDir, runId, 'coverage-overview.md', renderCoverageOverview(trail, { ...(gateCounts ? { gateCounts } : {}), headSha, totalFiles }));
+    // The pinned packet is where a run says it was a follow-up (./follow-up).
+    const packet = readGatePacket(baseDir, runId, headSha);
+    const since = packet.ok && packet.sinceSha ? { sinceSha: packet.sinceSha } : {};
+    writeTrailFile(baseDir, runId, 'coverage-overview.md', renderCoverageOverview(trail, { ...(gateCounts ? { gateCounts } : {}), headSha, ...since, totalFiles }));
   } catch (e) {
     log(`reseat: coverage-overview.md could not be re-rendered (${(e as Error).message})`);
   }

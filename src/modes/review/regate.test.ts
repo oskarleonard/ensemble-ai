@@ -390,8 +390,20 @@ describe('regate of a follow-up run', () => {
     const sinceSha = 'c'.repeat(40);
     persistGatePacket(base, runId, { diff: GATE_DIFF, headSha: HEAD, sinceSha });
     await again();
-    const note = followUpGateNote({ headSha: HEAD, sinceSha });
+    const note = followUpGateNote({ evidence: 'packet', headSha: HEAD, sinceSha });
     expect(prompts[1]).toContain(note);
     expect(prompts[1].replace(`\n\n${note}\n\n`, ' ')).toBe(prompts[0]);
+  });
+
+  it('a finding outside the range is stored with a reason that names the range', async () => {
+    const { base, runId } = seedRun();
+    // Both findings cite src/x.ts; this packet's diff is another file, so the cites are out of range.
+    persistGatePacket(base, runId, { diff: GATE_DIFF.replaceAll('src/x.ts', 'src/fixed.ts'), headSha: HEAD, sinceSha: 'c'.repeat(40) });
+    const prompts: string[] = [];
+    await runRegate({ baseDir: base, gateConfig: CFG, run: async (p) => (prompts.push(p), okRun(GATE)), runId, worktree: base });
+    expect(prompts[0]).toContain(followUpGateNote({ evidence: 'worktree', headSha: HEAD, sinceSha: 'c'.repeat(40) }));
+    const trail = JSON.parse(fs.readFileSync(path.join(reviewDir(base, runId), 'gate-verdicts.json'), 'utf8')) as { verdicts: { downgradeReason: string; reason: string }[] };
+    expect(trail.verdicts.map((v) => v.downgradeReason)).toEqual(['pre-existing', 'pre-existing']);
+    for (const v of trail.verdicts) expect(v.reason).toMatch(/^outside the follow-up range: .* since ccccccc /);
   });
 });

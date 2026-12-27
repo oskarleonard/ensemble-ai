@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { followUpClause, followUpGateNote, readCompareRange, restrictToPrFiles, sinceFlagError } from './follow-up';
+import { followUpClause, followUpGateNote, followUpSentence, readCompareRange, restrictToPrFiles, sinceFlagError } from './follow-up';
 
 const SINCE = '1'.repeat(40);
 const HEAD = '2'.repeat(40);
@@ -92,8 +92,18 @@ describe("restrictToPrFiles — the range, cut to the files the PR's own diff to
     expect(restrictToPrFiles(range, renamed('src/old.ts', 'src/new.ts')).diff).toBe(range);
   });
 
-  it('the old path of a rename in the RANGE does not match: the file is somewhere else now', () => {
-    expect(restrictToPrFiles(renamed('src/a.ts', 'lib/a.ts'), edit('src/a.ts')).kept).toEqual([]);
+  it('a rename in the RANGE matches on its old path too: the PR lost that file, whatever it became', () => {
+    const range = renamed('src/a.ts', 'lib/a.ts');
+    expect(restrictToPrFiles(range, '', edit('src/a.ts')).diff).toBe(range);
+    expect(restrictToPrFiles(range, edit('src/b.ts'), edit('src/c.ts')).dropped).toEqual(['lib/a.ts']);
+  });
+
+  it.each([
+    ['put back to the base content', edit('src/a.ts', 'base'), edit('src/a.ts')],
+    ['added by the PR and deleted by the fix', deleted('src/new.ts'), added('src/new.ts')],
+    ['renamed by the PR and renamed back', renamed('src/b.ts', 'src/a.ts'), renamed('src/a.ts', 'src/b.ts')],
+  ])("a file %s is only in the PR's diff at the EARLIER head, and it is kept", (_name, range, earlier) => {
+    expect(restrictToPrFiles(range + edit('vendor/base.ts'), edit('src/main.ts'), earlier)).toEqual({ diff: range, dropped: ['vendor/base.ts'], kept: [expect.any(String)] });
   });
 
   it.each([
@@ -129,6 +139,12 @@ describe("restrictToPrFiles — the range, cut to the files the PR's own diff to
   it('an added line that looks like a file header does not name the path', () => {
     const quoted = 'diff --git "a/caf\\303\\251.patch" "b/caf\\303\\251.patch"\nindex 1111111..2222222 100644\n--- "a/caf\\303\\251.patch"\n+++ "b/caf\\303\\251.patch"\n@@ -1 +1,2 @@\n x\n+++ b/src/b.ts\n';
     expect(restrictToPrFiles(quoted, edit('src/b.ts')).diff).toBe('');
+  });
+
+  it('a mode-only section under a directory named `x b` keys on its own path, not on the second ` b/`', () => {
+    const run = chmod('dir b/run.sh');
+    expect(restrictToPrFiles(run, edit('dir b/run.sh'))).toEqual({ diff: run, dropped: [], kept: ['dir b/run.sh'] });
+    expect(restrictToPrFiles(run, edit('run.sh')).dropped).toEqual(['dir b/run.sh']);
   });
 
   it('a section whose path cannot be read is kept: a dropped one would be a change nobody reviewed', () => {
@@ -179,9 +195,26 @@ describe('the prompt text (pinned)', () => {
     expect(followUpClause({ hasMerge: true, headSha: HEAD, sinceSha: SINCE })).toBe(CLAUSE.replace(at, at + MERGE_SENTENCE));
   });
 
-  it('the gate note', () => {
-    expect(followUpGateNote({ headSha: HEAD, sinceSha: SINCE })).toBe(`FOLLOW-UP RUN: this run reviewed only the changes between ${SINCE} and ${HEAD}. "The diff" in every
+  // That prompt holds a skeleton, not a diff, and its method is headed "What to look for".
+  it('the clause of the integration seat names what that prompt really holds', () => {
+    const { diff, method } = { diff: 'The diff above is NOT', method: 'before the method below:' };
+    const text = CLAUSE.replace(diff, 'The skeleton above is NOT').replace(method, 'before "What to look for" below:');
+    expect(followUpClause({ follows: 'skeleton', hasMerge: false, headSha: HEAD, sinceSha: SINCE })).toBe(text);
+    const at = 'is context, not the change under review.\n';
+    expect(followUpClause({ follows: 'skeleton', hasMerge: true, headSha: HEAD, sinceSha: SINCE })).toBe(text.replace(at, at + MERGE_SENTENCE.replace('a hunk below', 'the skeleton')));
+  });
+
+  const NOTE = `FOLLOW-UP RUN: this run reviewed only the changes between ${SINCE} and ${HEAD}. "The diff" in every
 rule below means that range. A finding on pull request code outside it is out of scope for this
-run unless a changed hunk causes it: then it names that hunk in dependsOn.`);
+run`;
+  it('the gate note on worktree evidence, where the prompt defines dependsOn', () => {
+    expect(followUpGateNote({ evidence: 'worktree', headSha: HEAD, sinceSha: SINCE })).toBe(`${NOTE} unless a changed hunk causes it: then it names that hunk in dependsOn.`);
+  });
+  it('the gate note on packet evidence, where it does not', () => {
+    expect(followUpGateNote({ evidence: 'packet', headSha: HEAD, sinceSha: SINCE })).toBe(`${NOTE}.`);
+  });
+
+  it('the sentence every page for a person opens with', () => {
+    expect(followUpSentence('abc1234', SINCE)).toBe('Follow-up review at `abc1234`: only the changes since `1111111`, not the whole pull request.');
   });
 });

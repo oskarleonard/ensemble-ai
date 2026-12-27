@@ -3575,6 +3575,98 @@ import { execFileSync as execFileSync4 } from "child_process";
 import fs13 from "fs";
 import nodePath from "path";
 
+// src/modes/review/follow-up.ts
+var sha7 = (sha) => sha.slice(0, 7);
+var followUpSentence = (head, sinceSha) => `Follow-up review at \`${head}\`: only the changes since \`${sha7(sinceSha)}\`, not the whole pull request.`;
+var SINCE_NEEDS_PR_URL = "--since needs a PR bound to a commit: pass the full PR URL (https://github.com/<owner>/<repo>/pull/<N>). A bare --pr <N>, --diff-file, stdin, --staged, --working-tree or a commit range has no PR head to compare with";
+function sinceFlagError(raw, combo = {}) {
+  if (combo.security) return "--since is a flag of `review` only";
+  if (!/^[0-9a-f]{7,40}$/i.test(raw)) return `--since takes the SHA of an earlier head of the PR, 7 to 40 hex characters (got "${raw}")`;
+  const seat = combo.holistic ? "--holistic" : combo.product ? "--product-docs" : null;
+  return seat ? `--since runs the code seats only: drop ${seat}, or drop --since for a full review` : null;
+}
+var COMPARE_RANGE_JQ = "{status, base: .base_commit.sha, parents: [.commits[] | (.parents | length)]}";
+function readCompareRange(text, since) {
+  const at = sha7(since);
+  let o;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return { error: `the compare answer since ${at} is not JSON` };
+  }
+  if (o.status === "identical") return { error: `nothing new since ${at}` };
+  if (o.status === "diverged" || o.status === "behind")
+    return {
+      error: `the history was rewritten since ${at} (compare status "${o.status}"), so a follow-up review cannot isolate the new commits; run a full review (without --since)`
+    };
+  if (o.status !== "ahead" || typeof o.base !== "string" || !Array.isArray(o.parents))
+    return { error: `the compare answer since ${at} is not one this version can read (status ${JSON.stringify(o.status ?? null)})` };
+  if (!o.base.startsWith(since.toLowerCase())) return { error: `the compare since ${at} resolved to another commit (${sha7(o.base)}); pass the full SHA` };
+  return { hasMerge: o.parents.some((n) => typeof n === "number" && n > 1), sinceSha: o.base };
+}
+function sectionPath(f) {
+  const header = f.raw.split(/^@@ /m, 1)[0];
+  if (!/^(?:---|\+\+\+|rename from|rename to) /m.test(header)) {
+    const sides = /^diff --git (.+)$/m.exec(header)?.[1] ?? "";
+    const middle = (sides.length - 1) / 2;
+    const [a, b] = [sides.slice(0, middle), sides.slice(middle + 1)];
+    if (a.startsWith("a/") && b === `b/${a.slice(2)}`) return b.slice(2);
+  }
+  const quoted = /^\+\+\+ "b\/(.+)"$/m.exec(header) ?? /^--- "a\/(.+)"$/m.exec(header) ?? /^diff --git .+ "b\/(.+)"$/m.exec(header);
+  if (!quoted || /^(?:\+\+\+ b\/|rename to [^"])/m.test(header)) return f.path;
+  return `"${quoted[1]}"`;
+}
+var renamedFrom = (f) => /^rename from (.+)$/m.exec(f.raw)?.[1].trim();
+function restrictToPrFiles(rangeDiff, ...prDiffs) {
+  const touched = new Set(prDiffs.flatMap((d) => parseDiffFiles(d)).flatMap((f) => [sectionPath(f), renamedFrom(f)]));
+  const out = { diff: "", dropped: [], kept: [] };
+  for (const f of parseDiffFiles(rangeDiff)) {
+    const path24 = sectionPath(f);
+    if (path24 !== "unknown" && !touched.has(path24) && !touched.has(renamedFrom(f) ?? path24)) {
+      out.dropped.push(path24);
+      continue;
+    }
+    out.diff += f.raw;
+    out.kept.push(path24);
+  }
+  return out;
+}
+var RANGE_RESTRICTION = ", restricted to the files this pull request changes";
+function followUpClause(args) {
+  const skeleton = args.follows === "skeleton";
+  const merge = args.hasMerge ? `The range contains a merge of the base branch: ${skeleton ? "the skeleton" : "a hunk below"} can hold lines that came from
+the base and not from the author. Judge those lines only where the author's change depends on them.
+` : "";
+  return `## This is a FOLLOW-UP review of new commits
+
+The ${skeleton ? "skeleton" : "diff"} above is NOT the whole pull request. It holds only what changed between ${args.sinceSha}, an
+earlier head of this pull request that was already reviewed, and ${args.headSha}, in the files this pull
+request changes. Most of these commits are FIXES the author made in answer to review comments.
+The rest of the pull request is context, not the change under review.
+${merge}
+Fix commits are the least-reviewed code in a pull request. Review each changed hunk as NEW code,
+and answer these questions before ${skeleton ? '"What to look for"' : "the method"} below:
+- What did the fix WIDEN or NARROW? List what else now matches a widened condition (a broader error
+  class, a looser filter, a new early return), and what no longer reaches the code behind a
+  narrowed one.
+- What state ALREADY EXISTS? Rows, drafts, caches and queued messages written before this fix: does
+  the new code handle them, or only data created from now on?
+- Did the fix MOVE a read, a write or an external call? Check the new order: a read after a commit,
+  a provider call before a local check, a failure between two steps, a retry that runs a step twice.
+- Does the fix cover every SIBLING? The same defect in the other route, handler, form, role or client.
+- Is the fix TESTED? Name the test that fails when the fix is reverted, and each new branch no test runs.
+- Did the fix make a comment, a doc, the API description or the pull request description FALSE?
+
+Report only defects in the changed lines or caused by them. Do not re-review the unchanged parts of
+the pull request.`;
+}
+function followUpGateNote(args) {
+  return `FOLLOW-UP RUN: this run reviewed only the changes between ${args.sinceSha} and ${args.headSha}. "The diff" in every
+rule below means that range. A finding on pull request code outside it is out of scope for this
+run${args.evidence === "worktree" ? " unless a changed hunk causes it: then it names that hunk in dependsOn." : "."}`;
+}
+var FOLLOW_UP_NO_RECEIPT = "a follow-up review (--since) saw only the new commits, so it cannot answer for the whole pull request";
+
 // src/modes/review/chunks.ts
 var DEFAULT_MAX_CHUNKS = 8;
 function areaAt(path24, depth) {
@@ -4192,92 +4284,6 @@ function resolveFindingHunk(hunks, line) {
 // src/modes/review/worktree.ts
 import fs15 from "fs";
 import path13 from "path";
-
-// src/modes/review/follow-up.ts
-var sha7 = (sha) => sha.slice(0, 7);
-var SINCE_NEEDS_PR_URL = "--since needs a PR bound to a commit: pass the full PR URL (https://github.com/<owner>/<repo>/pull/<N>). A bare --pr <N>, --diff-file, stdin, --staged, --working-tree or a commit range has no PR head to compare with";
-function sinceFlagError(raw, combo = {}) {
-  if (combo.security) return "--since is a flag of `review` only";
-  if (!/^[0-9a-f]{7,40}$/i.test(raw)) return `--since takes the SHA of an earlier head of the PR, 7 to 40 hex characters (got "${raw}")`;
-  const seat = combo.holistic ? "--holistic" : combo.product ? "--product-docs" : null;
-  return seat ? `--since runs the code seats only: drop ${seat}, or drop --since for a full review` : null;
-}
-var COMPARE_RANGE_JQ = "{status, base: .base_commit.sha, parents: [.commits[] | (.parents | length)]}";
-function readCompareRange(text, since) {
-  const at = sha7(since);
-  let o;
-  try {
-    o = JSON.parse(text);
-  } catch {
-    return { error: `the compare answer since ${at} is not JSON` };
-  }
-  if (o.status === "identical") return { error: `nothing new since ${at}` };
-  if (o.status === "diverged" || o.status === "behind")
-    return {
-      error: `the history was rewritten since ${at} (compare status "${o.status}"), so a follow-up review cannot isolate the new commits; run a full review (without --since)`
-    };
-  if (o.status !== "ahead" || typeof o.base !== "string" || !Array.isArray(o.parents))
-    return { error: `the compare answer since ${at} is not one this version can read (status ${JSON.stringify(o.status ?? null)})` };
-  if (!o.base.startsWith(since.toLowerCase())) return { error: `the compare since ${at} resolved to another commit (${sha7(o.base)}); pass the full SHA` };
-  return { hasMerge: o.parents.some((n) => typeof n === "number" && n > 1), sinceSha: o.base };
-}
-function sectionPath(f) {
-  const header = f.raw.split(/^@@ /m, 1)[0];
-  const quoted = /^\+\+\+ "b\/(.+)"$/m.exec(header) ?? /^--- "a\/(.+)"$/m.exec(header) ?? /^diff --git .+ "b\/(.+)"$/m.exec(header);
-  if (!quoted || /^(?:\+\+\+ b\/|rename to [^"])/m.test(header)) return f.path;
-  return `"${quoted[1]}"`;
-}
-var renamedFrom = (f) => /^rename from (.+)$/m.exec(f.raw)?.[1].trim();
-function restrictToPrFiles(rangeDiff, prDiff) {
-  const touched = new Set(parseDiffFiles(prDiff).flatMap((f) => [sectionPath(f), renamedFrom(f)]));
-  const out = { diff: "", dropped: [], kept: [] };
-  for (const f of parseDiffFiles(rangeDiff)) {
-    const path24 = sectionPath(f);
-    if (path24 !== "unknown" && !touched.has(path24)) {
-      out.dropped.push(path24);
-      continue;
-    }
-    out.diff += f.raw;
-    out.kept.push(path24);
-  }
-  return out;
-}
-var RANGE_RESTRICTION = ", restricted to the files this pull request changes";
-function followUpClause(args) {
-  const merge = args.hasMerge ? `The range contains a merge of the base branch: a hunk below can hold lines that came from
-the base and not from the author. Judge those lines only where the author's change depends on them.
-` : "";
-  return `## This is a FOLLOW-UP review of new commits
-
-The diff above is NOT the whole pull request. It holds only what changed between ${args.sinceSha}, an
-earlier head of this pull request that was already reviewed, and ${args.headSha}, in the files this pull
-request changes. Most of these commits are FIXES the author made in answer to review comments.
-The rest of the pull request is context, not the change under review.
-${merge}
-Fix commits are the least-reviewed code in a pull request. Review each changed hunk as NEW code,
-and answer these questions before the method below:
-- What did the fix WIDEN or NARROW? List what else now matches a widened condition (a broader error
-  class, a looser filter, a new early return), and what no longer reaches the code behind a
-  narrowed one.
-- What state ALREADY EXISTS? Rows, drafts, caches and queued messages written before this fix: does
-  the new code handle them, or only data created from now on?
-- Did the fix MOVE a read, a write or an external call? Check the new order: a read after a commit,
-  a provider call before a local check, a failure between two steps, a retry that runs a step twice.
-- Does the fix cover every SIBLING? The same defect in the other route, handler, form, role or client.
-- Is the fix TESTED? Name the test that fails when the fix is reverted, and each new branch no test runs.
-- Did the fix make a comment, a doc, the API description or the pull request description FALSE?
-
-Report only defects in the changed lines or caused by them. Do not re-review the unchanged parts of
-the pull request.`;
-}
-function followUpGateNote(args) {
-  return `FOLLOW-UP RUN: this run reviewed only the changes between ${args.sinceSha} and ${args.headSha}. "The diff" in every
-rule below means that range. A finding on pull request code outside it is out of scope for this
-run unless a changed hunk causes it: then it names that hunk in dependsOn.`;
-}
-var FOLLOW_UP_NO_RECEIPT = "a follow-up review (--since) saw only the new commits, so it cannot answer for the whole pull request";
-
-// src/modes/review/worktree.ts
 function isPreflightError(v) {
   return typeof v === "object" && v !== null && "kind" in v && "message" in v;
 }
@@ -7115,7 +7121,7 @@ function renderSummaryBody(input) {
     "## \u{1F52D} ensemble-ai \u2014 cross-vendor review",
     STAGE_MARKER,
     "",
-    input.sinceSha ? `Follow-up review at \`${headSha}\`: only the changes since \`${sha7(input.sinceSha)}\`, not the whole pull request. By ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.` : `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.`,
+    input.sinceSha ? `${followUpSentence(headSha, input.sinceSha)} By ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.` : `Reviewed at \`${headSha}\` by ${counts.reviewersRun} reviewer(s): ${reviewerIds.join(", ")}.`,
     "",
     `- **${bugs}** verified bug(s) commented inline`,
     ...docs > 0 ? [`- **${docs}** wrong doc(s) or comment(s), commented inline`] : [],
@@ -10056,6 +10062,7 @@ export {
   findingTrailer,
   followUpClause,
   followUpGateNote,
+  followUpSentence,
   formatEvidenceShortfall,
   fsConventionReader,
   gatherConventions,
