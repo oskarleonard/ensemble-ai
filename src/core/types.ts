@@ -253,6 +253,9 @@ export interface ReviewFinding {
 // line: WHY it's here and whether it was truncated, so a UI can prove what the
 // reviewer actually saw.
 export interface PacketSection {
+  // Engine text rendered directly after the body, outside it: the diff section's body is the pinned
+  // reviewer-visible diff, so nothing may be appended to it. Absent ⇒ nothing rendered.
+  after?: string;
   body: string;
   included: boolean;
   note: string;

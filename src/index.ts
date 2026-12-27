@@ -56,6 +56,7 @@ export * from './modes/review/receipt';
 export * from './modes/review/ci-evidence';
 export * from './modes/review/pr-conversation';
 export * from './modes/review/reach';
+export * from './modes/review/follow-up';
 // ── Worktree evidence mode: identity · lifecycle · manifest · the Claude producer ─
 // Exported so a consumer (the dashboard) drives the SAME lifecycle the CLI does —
 // one engine, no drift. Evidence identity is what makes a receipt mean what it says.

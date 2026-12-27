@@ -36,6 +36,8 @@ export interface EvidenceManifest {
   schemaVersion: number;
   // Stated plainly IN the artifact, so a reader who never opens this file cannot mistake it.
   scopeNote: string;
+  // The follow-up run's earlier head (./follow-up). Absent ⇒ the run covered the whole diff.
+  sinceSha?: string;
 }
 
 const SCOPE_NOTE =
@@ -73,6 +75,7 @@ export function buildEvidenceManifest(args: {
   readableSurface: ManifestBlob[];
   realizedEvidence: EvidenceMap;
   sandboxProfiles: SandboxProfileMap;
+  sinceSha?: string;
 }): EvidenceManifest {
   return {
     headSha: args.headSha,
@@ -82,6 +85,7 @@ export function buildEvidenceManifest(args: {
     sandboxProfiles: args.sandboxProfiles,
     schemaVersion: EVIDENCE_MANIFEST_SCHEMA_VERSION,
     scopeNote: SCOPE_NOTE,
+    ...(args.sinceSha ? { sinceSha: args.sinceSha } : {}),
   };
 }
 

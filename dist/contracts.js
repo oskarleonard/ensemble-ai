@@ -403,6 +403,7 @@ function assembleCodePacket(input) {
     input.diff,
     Math.max(PACKET_BUDGETS.diff, input.diffBudget ?? 0)
   );
+  if (input.followUpClause) diff.after = input.followUpClause;
   sections.push(diff);
   if (input.surroundingFiles) {
     sections.push(
@@ -463,7 +464,9 @@ function assembleCodePacket(input) {
     )
   );
   return {
-    complete: diff.included && diff.body.length >= DIFF_USEFUL_FLOOR,
+    // The floor catches a diff that arrived cut. A one-line fix IS a whole follow-up range, so there
+    // any diff is enough: the floor would skip every core seat on the smallest fixes.
+    complete: diff.included && (Boolean(input.followUpClause) || diff.body.length >= DIFF_USEFUL_FLOOR),
     objective: input.objective,
     pr: input.pr,
     repo: input.repo,
@@ -597,11 +600,14 @@ function renderReviewPrompt(packet, profile = "code") {
   const body = packet.sections.map((s) => {
     const header = `## ${s.title}
 _(${s.note})_`;
-    return s.included ? `${header}
+    const text = s.included ? `${header}
 
 ${s.body}` : `${header}
 
 (not available)`;
+    return s.after ? `${text}
+
+${s.after}` : text;
   }).join("\n\n");
   const ask = [
     profile === "security" ? securityAsk() : CODE_ASK,

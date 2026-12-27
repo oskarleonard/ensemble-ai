@@ -10,8 +10,8 @@ It's the portable engine behind a cross-vendor *code review* workflow: give it a
 
 | Command | What it does | Key flags |
 | --- | --- | --- |
-| `ensemble-ai review [<pr-url>]` | Self-contained cross-vendor code review — Codex + Grok + a cold Opus as blind peers, then a Claude **gate** grounds each finding (`agree`/`partial`/`false`/`unverified`) + a synthesis. | source: `--pr <N\|url>` · `--staged` · `--working-tree` · `--diff-file <p>` · stdin (default: current branch) · `--reviewers <ids>` · `--no-claude` · gate: `--strict-high` · `--gate-dismissals` · `--gate-model`/`--gate-effort` · `--premise` · `--shadow-gate` (+ `--shadow-gate-effort`) · `--claude-model`/`--claude-effort` · `--holistic` + `--holistic-model`/`--holistic-effort` · `--no-fail-on-high` · `--no-ci-evidence` · `--no-pr-conversation` · `--verify-confirmed` · `--no-settle` · **`--stage`** (stage a PENDING review; needs a PR **URL**) · `--post-comment` (deprecated) · `--out <dir>` |
-| `ensemble-ai security [<pr-url>]` | `review` under a security-auditor lens + a local dependency-surface flag; findings tagged by class. | identical to `review` (same sources, gate flags, `--stage`) |
+| `ensemble-ai review [<pr-url>]` | Self-contained cross-vendor code review — Codex + Grok + a cold Opus as blind peers, then a Claude **gate** grounds each finding (`agree`/`partial`/`false`/`unverified`) + a synthesis. | source: `--pr <N\|url>` · `--staged` · `--working-tree` · `--diff-file <p>` · stdin (default: current branch) · `--since <sha>` (follow-up review of a PR **URL**) · `--reviewers <ids>` · `--no-claude` · gate: `--strict-high` · `--gate-dismissals` · `--gate-model`/`--gate-effort` · `--premise` · `--shadow-gate` (+ `--shadow-gate-effort`) · `--claude-model`/`--claude-effort` · `--holistic` + `--holistic-model`/`--holistic-effort` · `--no-fail-on-high` · `--no-ci-evidence` · `--no-pr-conversation` · `--verify-confirmed` · `--no-settle` · **`--stage`** (stage a PENDING review; needs a PR **URL**) · `--post-comment` (deprecated) · `--out <dir>` |
+| `ensemble-ai security [<pr-url>]` | `review` under a security-auditor lens + a local dependency-surface flag; findings tagged by class. | identical to `review` (same sources, gate flags, `--stage`), without `--since` |
 | `ensemble-ai brainstorm "<topic>"` | Cross-vendor ideation: each voice generates → critiques the others → one synthesizes a ranked, deduped recommendation. | `--file <p>` · `--voices <ids>` · `--synthesizer <id>` · `--timeout <s>` · `--json` |
 | `ensemble-ai consult "<q>"` (alias `ask`) | Cross-vendor Q&A: each voice answers independently → one synthesizes AGREE (confident) vs DIVERGE (look closer) + a bottom line; `--debate` then argues each split with evidence and an independent judge rules. | `--file <p>` · `--critique` · `--debate` · `--debate-rounds <n>` · `--judge <id>` · `--voices <ids>` · `--synthesizer <id>` · `--json` |
 | `ensemble-ai receipt verify\|show` | The content-tied gate primitive: `verify` exits 0 iff the current diff is reviewed & current; `show` pretty-prints a receipt. | `--strict`/`--require-artifacts` · `--trail <dir>` · `--store <dir>` · `--staged` · `--working-tree` · `--reviewers <ids>` · **`--repo <dir>`** (ask for worktree evidence) · `--accept-degraded` |
@@ -315,7 +315,8 @@ thin consumer never parses prose:
  "stagedReviewUrl":"https://github.com/o/r/pull/7#pullrequestreview-123"}
 ```
 
-`counts.raised` is present only when a verified finding was already raised on the PR.
+`counts.raised` is present only when a verified finding was already raised on the PR, and `sinceSha` only
+on a `--since` run.
 On a staging failure the object carries `"error"` and `"stagedReviewUrl": null`. **Staging never
 changes the exit code** the review already earned (`2` > `1` > `4` > `0`) — it is a side effect of a
 completed review, never part of the gate contract, exactly like `--post-comment`.
@@ -356,6 +357,34 @@ Because a wrong *"use the existing util X"* is the most credibility-burning comm
 - **One seat, so never corroborated.** Holistic findings are excluded from cross-reviewer clustering: they cannot receive a "flagged by *N* of *M*" count, and cannot inflate anyone else's. They are also excluded from the HIGH gate — a suggestion about architecture never flips the exit code.
 - **A clean holistic pass is not an architecture certification.** The search space is the whole tree, so run-to-run variance is expected: the lens finds valuable things when it looks. Silence means it did not find one this time.
 **Acceptance fixture** (`fixtures/holistic/`): a small planted tree with **several** reinventions the lens must catch and **several** near-miss lookalikes it must not flag — a util that resembles the canonical one but rounds half-to-even, preserves case, or paces a queue instead of retrying. `scoreHolisticFixture()` grades a live run against it. The vitest suite runs the *gating* mechanics deterministically against that tree with a stubbed seat (both-sites quoting, the citation-required uncap, agree-only posting, the symlink fence) — it does **not** claim to prove the model's judgment, which no stub can. What the host guarantees is that a citation is real; that a *comparison* is sound is the lens's job, and the negative half of the fixture is how you measure it.
+
+### Reviewing the new commits — `--since <sha>`
+
+A pull request that was reviewed once gets fix commits. `--since` reviews only those:
+
+```bash
+ensemble-ai review https://github.com/o/r/pull/7 --since 1a2b3c4 --repo ~/code/r
+```
+
+`<sha>` is an earlier head of the PR that was already reviewed (7 to 40 hex). The reviewed diff is
+`git diff <since>...<head>`, cut to the files the PR's own diff touches, so files that only a merge of the
+base branch brought in are dropped (and named on stderr). Every seat is told that the diff is not the whole
+pull request, and gets questions aimed at fix commits: what the fix widened or narrowed, which existing
+state it meets, what it moved, which siblings it missed, and which test covers it. The gate is told the
+same scope.
+
+- **Everything else stays bound to the PR**: the head, the base (conventions, the settler's control run),
+  the worktree, the discussion, the CI evidence, and where `--stage` / `--post-comment` post.
+- **It never falls back to a whole-PR review.** Exit `3` with one line when the source is not a full PR URL,
+  when nothing is new, when the history was rewritten since `<sha>` (run a full review), when the range holds
+  only commits merged from the base branch, and when a GitHub read fails.
+- **Refused with `--holistic` and `--product-docs`**: those seats judge the change as a whole.
+- **No receipt.** The seats read a part of the pull request, so the run cannot answer for all of it.
+- **The trail** records `sinceSha` in `packet.gate.json`, `prompt.claude.json`, `evidence-manifest.json` and the
+  `--stage` JSON line. `regate` and `reseat` read it from there, so a healed run keeps its scope.
+- **`--stage`** puts a finding in the summary body when its line is not in the PR's own diff (the fix put the
+  line back to the base's content), because GitHub refuses a comment there. It also replaces an unsubmitted
+  pending review from an earlier run, as always: submit that one before you stage a follow-up.
 
 ### Healing a run — `regate` and `reseat`
 

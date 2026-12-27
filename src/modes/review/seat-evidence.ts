@@ -22,6 +22,7 @@ import type {
   SandboxProfileMap,
   SandboxProfileRef,
 } from './evidence';
+import { RANGE_RESTRICTION } from './follow-up';
 import { UNTRUSTED_INSTRUCTIONS_CLAUSE } from './worktree';
 
 // SEAT POLICY (spec §2) — "a seat gets the worktree IFF it runs under a deny-by-default
@@ -177,10 +178,13 @@ export const WORKTREE_SUFFIX_HEADER = '## Whole-project evidence — you are run
 export function worktreePromptSuffix(args: {
   baseSha: string | null;
   headSha: string;
+  // The follow-up run's earlier head, named INSTEAD of the base: the packet's diff starts there.
+  sinceSha?: string;
   worktree: string;
 }): string {
-  const range = args.baseSha
-    ? `\nThe change under review is exactly: git diff ${args.baseSha}...${args.headSha}`
+  const from = args.sinceSha ?? args.baseSha;
+  const range = from
+    ? `\nThe change under review is exactly: git diff ${from}...${args.headSha}${args.sinceSha ? RANGE_RESTRICTION : ''}`
     : '';
   return `
 

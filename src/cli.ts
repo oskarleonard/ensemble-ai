@@ -107,7 +107,16 @@ import {
 import { runClaudeReviewVoice } from './modes/review/claude';
 import { runCodexReview } from './reviewers/codex';
 import { REVIEW_ADAPTERS } from './reviewers/registry';
-import { readGatePacketHeadSha, readGatePacket } from './modes/review/gate-hunks';
+import { parsePacketHunks, readGatePacketHeadSha, readGatePacket } from './modes/review/gate-hunks';
+import {
+  COMPARE_RANGE_JQ,
+  type FollowUp,
+  readCompareRange,
+  restrictToPrFiles,
+  sha7,
+  SINCE_NEEDS_PR_URL,
+  sinceFlagError,
+} from './modes/review/follow-up';
 import { type GateSeat, loadClaudeReviewerSeat, loadGateSeat, shadowChampionConfig } from './modes/review/gate-seat';
 import { readConventionPathsFromTrail, runRegate } from './modes/review/regate';
 import { checkReparse, isReparseSeat, isRerun, type ReparseSeat, rerunNeedsWorktree, runReparseSeat } from './modes/review/reparse-seat';
@@ -264,6 +273,12 @@ Diff source (give at most ONE; default = current branch):
 
 Options:
   --base <ref>          base ref for the default (commit) mode
+  --since <sha>         FOLLOW-UP review: the seats read only what changed between <sha> (an
+                        earlier head of the PR that was already reviewed, 7 to 40 hex) and the
+                        PR head, cut to the files the PR changes, with questions aimed at fix
+                        commits. Everything else stays bound to the PR. Needs the full PR URL.
+                        Refused when the history was rewritten since <sha>, when nothing is new,
+                        and with --holistic or --product-docs. Mints no receipt.
   --reviewers <ids>     comma-separated reviewer ids to subset the roster
                         (default: codex,grok,claude — claude is a valid id; "claude" alone
                         runs a CLAUDE-ONLY review: Opus reviewer + lens + gate, no
@@ -735,6 +750,40 @@ function buildConventionReader(
   return root ? fsConventionReader(root) : null;
 }
 
+// `--since`: the PR's new commits as a diff. Every failure is an error exit and never the whole-PR
+// diff: a run that quietly reviewed everything would be paid for, and read, as a follow-up.
+function resolveFollowUp(a: {
+  cmd: string;
+  cwd: string;
+  headSha: string;
+  prDiff: string;
+  repoSlug: string;
+  since: string;
+}): { code: number } | { diffText: string; followUp: FollowUp; prDiffText: string } {
+  const fail = (why: string): { code: number } => {
+    console.error(`ensemble-ai ${a.cmd}: ${why}`);
+    return { code: 3 };
+  };
+  const label = `gh api repos/${a.repoSlug}/compare/${sha7(a.since)}...${sha7(a.headSha)}`;
+  const compare = (from: string, how: string[]): ReturnType<typeof capture> =>
+    capture('gh', ['api', `repos/${a.repoSlug}/compare/${from}...${a.headSha}`, ...how], a.cwd);
+  const answer = compare(a.since, ['--jq', COMPARE_RANGE_JQ]);
+  if (!answer.ok) return fail(`\`${label}\` failed: ${answer.error}`);
+  const followUp = readCompareRange(answer.text, a.since);
+  if ('error' in followUp) return fail(followUp.error);
+  const rangeDiff = compare(followUp.sinceSha, ['-H', 'Accept: application/vnd.github.diff']);
+  if (!rangeDiff.ok) return fail(`\`${label}\` (diff) failed: ${rangeDiff.error}`);
+  const { diff, dropped, kept } = restrictToPrFiles(rangeDiff.text, a.prDiff);
+  const at = sha7(followUp.sinceSha);
+  if (!diff.trim()) return fail(`no author changes since ${at} (the range holds only commits merged from the base branch)`);
+  console.error(`· follow-up review: ${kept.length} of the pull request's files changed since ${at}${followUp.hasMerge ? ' · the range contains a merge' : ''}`);
+  if (dropped.length > 0)
+    console.error(
+      `· follow-up review: ${dropped.length} file(s) in the range are not in the pull request's diff and are NOT reviewed: ${dropped.slice(0, 10).map(clean).join(', ')}${dropped.length > 10 ? ` … +${dropped.length - 10} more` : ''}`
+    );
+  return { diffText: diff, followUp, prDiffText: a.prDiff };
+}
+
 // Turn the resolved diff-source SELECTION into the engine inputs, running the
 // git/gh I/O each source needs. Returns a usage-error code (3) on any failure so
 // the caller can return it directly.
@@ -742,7 +791,8 @@ function resolveSource(
   selection: DiffSourceSelection,
   cwd: string,
   stdinContent: string | undefined,
-  cmd = 'review'
+  cmd = 'review',
+  since?: string
 ):
   | { code: number }
   | {
@@ -752,6 +802,10 @@ function resolveSource(
       conventionsCtx?: { ref: string; repoSlug: string };
       diffMode?: DiffMode;
       diffText?: string;
+      // `--since`: `diffText` is only the range after this earlier head, and `prDiffText` is the PR's
+      // whole diff — the one GitHub anchors comments against.
+      followUp?: FollowUp;
+      prDiffText?: string;
       headShaOverride?: string;
       // True ONLY when the diff is the cwd repo's OWN local state (commit/staged/
       // working-tree) — so a repo-local `.ensemble-ai/reviews` trail is safe to drop.
@@ -852,9 +906,17 @@ function resolveSource(
           // let a PR author add a `CLAUDE.md` and address the reviewers directly. The base ref is
           // the repo owner's text; the head is the contributor's. (The worktree strip removes the
           // same files from the checkout — belt and braces, see worktree.ts stripAgentInstructions.)
-          return 'code' in r
-            ? r
-            : { ...r, conventionsCtx: { ref: baseSha, repoSlug }, prBaseSha: baseSha, ...(baseRef ? { prBaseRef: baseRef } : {}) };
+          if ('code' in r) return r;
+          const bound = { ...r, conventionsCtx: { ref: baseSha, repoSlug }, prBaseSha: baseSha, ...(baseRef ? { prBaseRef: baseRef } : {}) };
+          if (since === undefined) return bound;
+          const range = resolveFollowUp({ cmd, cwd, headSha, prDiff: r.diffText, repoSlug, since });
+          return 'code' in range ? range : { ...bound, ...range };
+        }
+        if (since !== undefined) {
+          console.error(
+            `ensemble-ai ${cmd}: --since needs the PR's base and head SHAs, and they could not be resolved (${meta.ok ? 'the answer held none' : meta.error})`
+          );
+          return { code: 3 };
         }
         // SHAs unresolved → unbound `gh pr diff -R` (no SHA binding, generic label). A
         // URL PR reviews a DIFFERENT repo than the cwd, so its conventions must come ONLY
@@ -996,7 +1058,7 @@ function depSurfaceBlock(d: DepSurfaceResult): string[] {
   return out;
 }
 
-function printSummary(result: ReviewModeResult, profile: ReviewProfile): void {
+function printSummary(result: ReviewModeResult, profile: ReviewProfile, followUp?: FollowUp): void {
   const a = result.acquired;
   const out: string[] = [];
   out.push('');
@@ -1004,6 +1066,7 @@ function printSummary(result: ReviewModeResult, profile: ReviewProfile): void {
   if (a.repoId) out.push(`  repo:    ${a.repoId}`);
   if (a.baseRef) out.push(`  base:    ${a.baseRef} (${a.baseSha ?? '?'})`);
   out.push(`  head:    ${a.headSha}`);
+  if (followUp) out.push(`  since:   FOLLOW-UP review — only the changes ${sha7(followUp.sinceSha)}...${sha7(a.headSha)}, not the whole pull request`);
   out.push(`  digest:  ${a.canonicalDigest}`);
   out.push(`  files:   ${coverageCounts(a.coverage)}`);
   for (const f of a.coverage.files.filter((x) => !x.included)) {
@@ -1148,13 +1211,19 @@ function resolveDiffSourceForCommand(
   };
   // Only consume stdin when NO explicit source is set — otherwise a CI shell that
   // leaves stdin attached to a pipe would BLOCK reading input the run never uses.
-  const stdinContent = hasExplicitSource(sourceFlags) ? undefined : readStdinIfPiped();
+  // Nor under --since, which takes no source but a PR URL.
+  const since = typeof values.since === 'string' ? values.since.toLowerCase() : undefined;
+  const stdinContent = hasExplicitSource(sourceFlags) || since !== undefined ? undefined : readStdinIfPiped();
   const selection = selectDiffSource({ ...sourceFlags, stdinPiped: stdinContent !== undefined });
   if (isDiffSourceError(selection)) {
     console.error(`ensemble-ai ${cmd}: ${selection.error}`);
     return { code: 3 };
   }
-  const resolved = resolveSource(selection, cwd, stdinContent, cmd);
+  if (since !== undefined && !(selection.kind === 'pr' && selection.owner && selection.repo)) {
+    console.error(`ensemble-ai ${cmd}: ${SINCE_NEEDS_PR_URL}`);
+    return { code: 3 };
+  }
+  const resolved = resolveSource(selection, cwd, stdinContent, cmd, since);
   if ('code' in resolved) return resolved;
   return { ...resolved, postTarget: postTargetFromSelection(selection) };
 }
@@ -1472,6 +1541,7 @@ async function reviewCommand(
         sandbox: { type: 'string' },
         'shadow-gate': { type: 'boolean' },
         'shadow-gate-effort': { type: 'string' },
+        since: { type: 'string' },
         stage: { type: 'boolean' },
         staged: { type: 'boolean' },
         'strict-high': { type: 'boolean' },
@@ -1489,6 +1559,18 @@ async function reviewCommand(
   }
 
   const cwd = values.cwd ? path.resolve(String(values.cwd)) : process.cwd();
+
+  if (typeof values.since === 'string') {
+    const why = sinceFlagError(values.since, {
+      holistic: Boolean(values.holistic),
+      product: Boolean(values['product-docs']) && !values['no-product'],
+      security: profile === 'security',
+    });
+    if (why) {
+      console.error(`ensemble-ai ${cmd}: ${why}`);
+      return 3;
+    }
+  }
 
   const source = resolveDiffSourceForCommand(values, positionals, cmd, cwd);
   if ('code' in source) return source.code;
@@ -1980,6 +2062,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
       claudeConfig: anthropicSeats.claude.config,
       ...(ready.conventionsPath ? { conventionsPath: ready.conventionsPath } : {}),
       ...(directive ? { directive } : {}),
+      ...(source.followUp ? { followUp: source.followUp } : {}),
       ...(intent ? { intent } : {}),
       expectedHeadSha: ready.headSha,
       ...(historyPacket ? { historyPacket } : {}),
@@ -2028,6 +2111,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
         config: anthropicSeats.claude.config,
         ...(ready.conventionsPath ? { conventionsPath: ready.conventionsPath } : {}),
         ...(directive ? { directive } : {}),
+        ...(source.followUp ? { followUp: source.followUp } : {}),
         ...(intent ? { intent } : {}),
         expectedHeadSha: ready.headSha,
         ...(historyPacket ? { historyPacket } : {}),
@@ -2079,6 +2163,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
       diffMode: source.diffMode,
       diffText: source.diffText,
       directive,
+      ...(source.followUp ? { followUp: source.followUp } : {}),
       ...(intent ? { intent } : {}),
       headShaOverride: source.headShaOverride,
       ...(maxChunks !== undefined ? { maxChunks } : {}),
@@ -2205,6 +2290,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
         ...(result.conventionsPath ? { conventionsPath: result.conventionsPath } : {}),
         ...(conversation ? { conversation } : {}),
         ...(directive ? { directive } : {}),
+        ...(source.followUp ? { followUp: source.followUp } : {}),
         ...(intent ? { intent } : {}),
         coreReviews: result.reviews,
         expectedHeadSha: result.acquired.headSha,
@@ -2367,6 +2453,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
         readableSurface: worktree.readableSurface(),
         realizedEvidence,
         sandboxProfiles: result.evidence.sandboxProfiles,
+        ...(source.followUp ? { sinceSha: source.followUp.sinceSha } : {}),
       })
     );
   }
@@ -2491,7 +2578,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
     }
   }
 
-  printSummary(result, profile);
+  printSummary(result, profile, source.followUp);
   // The PINNED review input every reviewer saw — the rendered prompt, written to the
   // trail. It EMBEDS the exact diff under review + the gathered conventions + objective,
   // and is byte-identical across reviewers (one packet, rendered once per run — so the
@@ -2596,6 +2683,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
     ];
     const plan = planPlacement(gateRecords, {
       posture: loadPostingPosture(profile),
+      ...(source.prDiffText ? { prHunks: parsePacketHunks(source.prDiffText) } : {}),
       reviewersRun: reviewerIds.length,
     });
     let stagedReviewUrl: string | null = null;
@@ -2651,6 +2739,7 @@ async function runReviewPipeline(input: ReviewPipelineInput): Promise<number> {
           digest: result.receipt?.diffDigest ?? null,
           path: result.receiptPath ?? null,
         },
+        ...(source.followUp ? { sinceSha: source.followUp.sinceSha } : {}),
         stagedReviewUrl,
       })
     );

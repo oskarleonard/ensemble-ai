@@ -8,6 +8,7 @@ import {
   type GateFinding,
   type GateInjection,
 } from './gate';
+import { followUpGateNote } from './follow-up';
 import { HUNK_WINDOW_LINES } from './gate-hunks';
 import { HOLISTIC_SEAT_ID, HOLISTIC_SEVERITY_CAP } from './holistic';
 import { connectedComponents, proximate } from './gate-dedup';
@@ -528,10 +529,13 @@ export function renderGatePrompt(
   // the run, the prompt is byte-identical whatever is passed.
   // `raised`: the PR's prior discussion (pr-conversation.ts) — data the gate may only answer "already
   // raised" with. Absent, or with nothing in it to cite ⇒ byte-identical prompt.
+  // `followUp`: the range of a follow-up run (follow-up.ts) — what "the diff" means below. Absent ⇒
+  // byte-identical prompt.
   opts: {
     changedFiles?: ReadonlySet<string>;
     conventionsFile?: string;
     directive?: string;
+    followUp?: { headSha: string; sinceSha: string };
     intent?: string;
     premise?: boolean;
     productChecks?: ReadonlyMap<string, ProductCheck>;
@@ -543,7 +547,7 @@ export function renderGatePrompt(
   return `You are the VERIFIED GATE for a multi-model CODE REVIEW. Several AI reviewers each
 reviewed the SAME diff INDEPENDENTLY. You are given, per finding, the reviewer's claim AND the
 EXACT cited diff hunk from the pinned packet the reviewers saw. Review-only: do NOT propose
-edits. Do TWO jobs:
+edits.${opts.followUp ? `\n\n${followUpGateNote(opts.followUp)}\n\n` : ' '}Do TWO jobs:
 
 1) SYNTHESIZE the reviews (prose): dedupe the same issue across reviewers; AGREEMENTS = a
    finding ≥2 reviewers independently raised; DISAGREEMENTS = a one-reviewer or conflicting

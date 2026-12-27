@@ -11,6 +11,7 @@ import { type RunReviewOpts } from '../../reviewers/codex';
 
 import { isUsageLimitFailure } from './claude';
 import type { EvidenceClass } from './evidence';
+import { sha7 } from './follow-up';
 import { execGit } from './git-exec';
 import type { GitRun } from './worktree';
 import { type ClusterInfo, clusterPostable, shareRaised } from './gate-dedup';
@@ -1712,6 +1713,8 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
     log(`  · gate: pinned packet unusable (${packet.reason}) — verdicts cannot be grounded`);
   }
   const packetHunks = packet.ok ? parsePacketHunks(packet.diff) : new Map<string, Hunk[]>();
+  const followUp = packet.ok && packet.sinceSha ? { headSha: opts.expectedHeadSha, sinceSha: packet.sinceSha } : undefined;
+  if (followUp) log(`  · gate: follow-up run — judging only the changes since ${sha7(followUp.sinceSha)}`);
   // Tag only COMPLETED (ok) reviewers' findings. A cut-off / failed reviewer's findings are
   // untrusted — they are excluded from the exit gate (cli.ts `hasHighFinding` requires
   // terminalState === 'reviewed') and were never synthesized, so the gate must not launder
@@ -1956,6 +1959,7 @@ export async function runGate(opts: RunGateOptions): Promise<GateRunResult> {
     // this diff" — worktree evidence only, where the rule applies (packet prompt unchanged).
     ...(opts.gateEvidence === 'worktree' ? { changedFiles } : {}),
     ...(opts.directive ? { directive: opts.directive } : {}),
+    ...(followUp ? { followUp } : {}),
     ...(opts.intent ? { intent: opts.intent } : {}),
     ...(hasRaisedInput(raisedContext) ? { raised: raisedContext } : {}),
     ...(opts.gateEvidence === 'worktree' && opts.conventionsPath ? { conventionsFile: opts.conventionsPath } : {}),

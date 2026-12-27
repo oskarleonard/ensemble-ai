@@ -9,6 +9,7 @@ import type { ReviewerConfig, ReviewerId, ReviewPacket } from '../../core/types'
 import type { ResolvedVoiceConfig, VoiceConfig } from '../brainstorm/types';
 import type { VoiceRunResult } from '../brainstorm/voices';
 
+import { followUpGateNote } from './follow-up';
 import { persistGatePacket, readGatePacketHeadSha } from './gate-hunks';
 import { readConventionPathsFromTrail, readConventionsFileFromTrail, runRegate } from './regate';
 import { GATE_WORKTREE_TIMEOUT_MS, persistSeatReview } from './self-contained';
@@ -376,5 +377,21 @@ describe('regate rehydrates the Anthropic seats too', () => {
       runId,
     });
     expect(res.reviews).toBe(3);
+  });
+});
+
+// A regate rebuilds no diff: it judges against the run's pinned packet, so the range comes from there.
+describe('regate of a follow-up run', () => {
+  it('the gate gets the scope note from the pinned packet; a whole-PR run gets none', async () => {
+    const { base, runId } = seedRun();
+    const prompts: string[] = [];
+    const again = () => runRegate({ baseDir: base, gateConfig: CFG, run: async (p) => (prompts.push(p), okRun(GATE)), runId });
+    await again();
+    const sinceSha = 'c'.repeat(40);
+    persistGatePacket(base, runId, { diff: GATE_DIFF, headSha: HEAD, sinceSha });
+    await again();
+    const note = followUpGateNote({ headSha: HEAD, sinceSha });
+    expect(prompts[1]).toContain(note);
+    expect(prompts[1].replace(`\n\n${note}\n\n`, ' ')).toBe(prompts[0]);
   });
 });

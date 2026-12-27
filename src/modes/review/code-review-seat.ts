@@ -2,6 +2,7 @@ import { CI_EVIDENCE_SECTION_TITLE } from '../../core/packet';
 
 import { companionsClause } from './companions';
 import { resolveCiEvidence } from './ci-evidence';
+import { type FollowUp, followUpClause } from './follow-up';
 import { HISTORY_PACKET_CLAUSE } from './history-packet';
 import {
   materializedDiffClause,
@@ -195,6 +196,9 @@ export interface CodeReviewSeatPromptArgs {
   // The reviewer-visible diff, already materialized by the engine. The seat has no shell, so this
   // IS the change under review — there is no `git diff` for it to run.
   diff: string;
+  // Set on a follow-up run (./follow-up): `diff` is then only the PR's new commits. Omitted ⇒ no
+  // clause and the base range, byte-identical.
+  followUp?: FollowUp;
   headSha: string;
   // True when the engine wrote a history packet (./history-packet) into this seat's cwd: the
   // `git log`/`git blame` the fence took away. Omitted ⇒ no clause, because a prompt must never
@@ -250,7 +254,7 @@ You have NO shell and NO network: there is no Bash tool, so do not try to run \`
 ${readOnlyWorktreeClause({ headSha: args.headSha, reach: 'reach every file', worktree: args.worktree })} Read any file there for whole-project context: a finding may
 cite an UNCHANGED file (a reinvented utility, a convention the diff drifts from).
 
-${materializedDiffClause({ baseSha: args.baseSha, diff: args.diff, headSha: args.headSha, ...(args.scope ? { scope: args.scope } : {}) })}${ci}${args.directive ? directiveClause(args.directive) : ''}${args.intent ? intentClause(args.intent) : ''}
+${materializedDiffClause({ baseSha: args.baseSha, diff: args.diff, headSha: args.headSha, ...(args.scope ? { scope: args.scope } : {}), ...(args.followUp ? { sinceSha: args.followUp.sinceSha } : {}) })}${args.followUp ? `\n\n${followUpClause({ ...args.followUp, headSha: args.headSha })}` : ''}${ci}${args.directive ? directiveClause(args.directive) : ''}${args.intent ? intentClause(args.intent) : ''}
 
 ${UNTRUSTED_INSTRUCTIONS_CLAUSE}${companionsClause()}${history}
 

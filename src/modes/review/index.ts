@@ -54,6 +54,7 @@ import type {
   EvidenceSeat,
   SandboxProfileMap,
 } from './evidence';
+import { FOLLOW_UP_NO_RECEIPT, type FollowUp, followUpClause } from './follow-up';
 import { persistGatePacket } from './gate-hunks';
 import { type ReviewProfile, SECURITY_OBJECTIVE } from './profile';
 import {
@@ -137,6 +138,10 @@ export interface ReviewModeOptions {
   // read a deliberate change as deliberate instead of guessing at scope from the diff alone.
   // Absent ⇒ the section is simply not rendered (its absence is not notable, unlike the diff's).
   directive?: string;
+  // A FOLLOW-UP run (./follow-up): `diffText` is only what changed since an earlier PR head. Every
+  // part's prompt gets the clause, the gate packet records the range, and no receipt is minted.
+  // Absent ⇒ every prompt and artifact is byte-identical.
+  followUp?: FollowUp;
   // STATED INTENT beyond the PR body: tracker/spec text the host resolved (cli.ts --intent).
   // Fills the packet's `intent` section; the Anthropic stages and the gate take it from the
   // layer. Absent ⇒ no section anywhere.
@@ -557,6 +562,7 @@ export async function runReviewMode(
       // the coverage listing and the bytes the seats see cannot disagree.
       diffBudget: ceilingBytes,
       directive: opts.directive,
+      ...(opts.followUp ? { followUpClause: followUpClause({ ...opts.followUp, headSha: acquired.headSha }) } : {}),
       ...(opts.intent ? { intent: opts.intent } : {}),
       objective,
       pr: 0,
@@ -607,6 +613,7 @@ export async function runReviewMode(
       changedFiles: acquired.coverage.files.map((f) => f.path).filter((p) => p && p !== 'unknown'),
       diff: pinnedDiff,
       headSha: acquired.headSha,
+      ...(opts.followUp ? { sinceSha: opts.followUp.sinceSha } : {}),
     });
   } catch {
     /* trail write is best-effort — the gate fails closed if the packet is absent */
@@ -653,7 +660,7 @@ export async function runReviewMode(
   // decides, per seat, whether the request is granted. The worktree prompt is the pinned packet
   // prompt PLUS the whole-project preamble — a packet seat never sees it.
   const worktreePrompts = wt
-    ? prompts.map((p) => p + worktreePromptSuffix({ baseSha: wt.baseSha, headSha: wt.headSha, worktree: wt.dir }))
+    ? prompts.map((p) => p + worktreePromptSuffix({ baseSha: wt.baseSha, headSha: wt.headSha, ...(opts.followUp ? { sinceSha: opts.followUp.sinceSha } : {}), worktree: wt.dir }))
     : undefined;
   if (wt) {
     log(`Worktree evidence: ${wt.dir} (detached at ${wt.headSha.slice(0, 12)})`);
@@ -873,7 +880,8 @@ export async function runReviewMode(
     runId: opts.runId,
     sandboxProfiles,
   });
-  if (built.ok && built.receipt) {
+  const noReceipt = opts.followUp ? FOLLOW_UP_NO_RECEIPT : built.error;
+  if (!opts.followUp && built.ok && built.receipt) {
     // The core (codex/grok) QUALIFIES the receipt here, but writing is DEFERRED to the
     // caller: the default-on Opus reviewer + synthesis run AFTER this, and a receipt must
     // never be persisted before the full expected roster completed (else a failed/skipped
@@ -883,6 +891,6 @@ export async function runReviewMode(
     log('Receipt qualified by the core — deferred to the full-roster gate.');
     return { acquired, blocked: false, conventionManifest, ...(conventionsPath ? { conventionsPath } : {}), depSurface, evidence, ...(lensHandoff ? { lensHandoff } : {}), parts, pinnedDiff, prompt, receiptCandidate: built.receipt, receiptStore: store, reviews, secretScan, ...(skeleton ? { skeleton } : {}) };
   }
-  log(`No receipt — ${built.error}`);
-  return { acquired, blocked: false, conventionManifest, ...(conventionsPath ? { conventionsPath } : {}), depSurface, evidence, ...(lensHandoff ? { lensHandoff } : {}), parts, pinnedDiff, prompt, receiptError: built.error, reviews, secretScan, ...(skeleton ? { skeleton } : {}) };
+  log(`No receipt — ${noReceipt}`);
+  return { acquired, blocked: false, conventionManifest, ...(conventionsPath ? { conventionsPath } : {}), depSurface, evidence, ...(lensHandoff ? { lensHandoff } : {}), parts, pinnedDiff, prompt, receiptError: noReceipt, reviews, secretScan, ...(skeleton ? { skeleton } : {}) };
 }

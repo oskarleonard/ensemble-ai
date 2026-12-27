@@ -53,6 +53,7 @@ interface ReviewFinding {
     uncited?: boolean;
 }
 interface PacketSection {
+    after?: string;
     body: string;
     included: boolean;
     note: string;

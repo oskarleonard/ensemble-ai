@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { GateVerdictRecord } from './gate';
+import { parsePacketHunks } from './gate-hunks';
 import { DEFAULT_POSTURE, resolvePosture, SUGGESTION_HARD_CAP } from './posting-config';
 import {
   buildStagedReviewPayload,
@@ -106,6 +107,45 @@ describe('placement tiers — bugs inline, quality collapsed, nothing dropped', 
       rec({ findingId: 'codex#1', severity: 'high' }),
     ]);
     expect(p.inline.map((i) => i.record.findingId)).toEqual(['codex#1', 'codex#9', 'grok#2']);
+  });
+});
+
+// A follow-up run (./follow-up) resolves its cites against `since...head`; GitHub takes a comment only
+// on a line of the PR's own diff and refuses the WHOLE review over one that is not.
+describe("prHunks — an anchor outside the pull request's own diff goes to the summary", () => {
+  // The PR changes lines 10 and 40; the new commits also put line 25 back to the base's content.
+  const PR_DIFF = `diff --git a/src/a.ts b/src/a.ts
+--- a/src/a.ts
++++ b/src/a.ts
+@@ -9,3 +9,3 @@
+ nine
+-ten
++ten, changed
+ eleven
+@@ -40,2 +40,0 @@
+-forty
+-forty-one
+`;
+  const planPr = (records: GateVerdictRecord[]): ReturnType<typeof planPlacement> =>
+    planPlacement(records, { posture: DEFAULT_POSTURE, prHunks: parsePacketHunks(PR_DIFF), reviewersRun: 3 });
+  const reverted = rec({ findingId: 'codex#2', line: 25, postableSuggestion: { replacement: 'x' } });
+
+  it('keeps an anchor the PR diff holds, on a changed line or on a context line', () => {
+    expect(planPr([rec({ findingId: 'codex#1' }), rec({ findingId: 'codex#3', line: 11 })]).counts).toMatchObject({ inline: 2, unanchored: 0 });
+  });
+
+  it('a line put back to the base content still posts, in the body: no inline comment, no suggestion slot', () => {
+    const p = planPr([reverted]);
+    expect(p.counts).toMatchObject({ inline: 0, suggestions: 0, unanchored: 1 });
+    expect(buildStagedReviewPayload({ headSha: 'a'.repeat(40), plan: p, reviewerIds: ['codex'] })).toMatchObject({ body: expect.stringContaining('src/a.ts:25'), comments: [] });
+  });
+
+  it('a deletion-only hunk and a file outside the PR hold no line to comment on', () => {
+    expect(planPr([rec({ findingId: 'codex#4', line: 40 }), rec({ file: 'src/b.ts', findingId: 'codex#5' })]).counts).toMatchObject({ inline: 0, unanchored: 2 });
+  });
+
+  it('without prHunks nothing changes: the same record is placed inline', () => {
+    expect(plan([reverted]).counts).toMatchObject({ inline: 1, suggestions: 1, unanchored: 0 });
   });
 });
 

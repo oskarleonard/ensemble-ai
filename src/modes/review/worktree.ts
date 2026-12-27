@@ -4,6 +4,7 @@ import path from 'node:path';
 import { makeOwnerOnlyTempDir } from '../../core/artifacts';
 
 import { readEnsembleConfig } from './ensemble-config';
+import { RANGE_RESTRICTION } from './follow-up';
 import { nonInteractiveSshCommand } from './git-exec';
 
 // WORKTREE EVIDENCE MODE — materialize the PR head as a detached, read-only worktree of a repo
@@ -325,9 +326,12 @@ export function materializedDiffClause(args: {
   // the seat cannot detect — run 2026-10-10-18-51-44-9acc127a's lens was told a 70-file backend
   // slice was the whole of a 411-file merge.
   scope?: string;
+  // The follow-up run's earlier head: the bytes below are then `git diff since...head`, not the PR's.
+  sinceSha?: string;
 }): string {
+  const range = `\`git diff ${args.sinceSha ?? args.baseSha}...${args.headSha}\`${args.sinceSha ? RANGE_RESTRICTION : ''}`;
   if (args.scope) {
-    return `The change under review is \`git diff ${args.baseSha}...${args.headSha}\`. It is larger than one
+    return `The change under review is ${range}. It is larger than one
 packet, so it is handed over in PARTS: the scope note says which changed files' hunks are
 materialized below and which are not. Every file the note lists is changed by this PR — read the
 ones whose hunks are not below in the checkout at ${args.headSha} rather than assuming they are
@@ -339,7 +343,7 @@ ${args.scope}
 ${args.diff}
 \`\`\``;
   }
-  return `The change under review is exactly \`git diff ${args.baseSha}...${args.headSha}\`, already
+  return `The change under review is exactly ${range}, already
 materialized for you:
 
 \`\`\`diff

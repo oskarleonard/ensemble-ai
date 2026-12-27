@@ -65,6 +65,9 @@ export interface PacketInput {
   // never truncates; only the first-file-alone-over-the-ceiling case still can.
   diffBudget?: number;
   directive?: string; // the original directive / PR description
+  // The follow-up clause (modes/review/follow-up.ts) when the diff is only the PR's new commits.
+  // Rendered directly after the diff. Absent ⇒ the packet is byte-identical to before it existed.
+  followUpClause?: string;
   // The tracker ticket / spec text the HOST resolved for this change (cli.ts --intent <file>) —
   // not the author's words, hedged on its own terms in the section note. Absent ⇒ no section.
   intent?: string;
@@ -245,6 +248,7 @@ export function assembleCodePacket(input: PacketInput): ReviewPacket {
     input.diff,
     Math.max(PACKET_BUDGETS.diff, input.diffBudget ?? 0)
   );
+  if (input.followUpClause) diff.after = input.followUpClause;
   sections.push(diff);
   // Surrounding file content is rendered only when a caller supplies it. No caller does today,
   // and an always-present UNAVAILABLE section was one more line in every prompt saying nothing.
@@ -320,7 +324,9 @@ export function assembleCodePacket(input: PacketInput): ReviewPacket {
     )
   );
   return {
-    complete: diff.included && diff.body.length >= DIFF_USEFUL_FLOOR,
+    // The floor catches a diff that arrived cut. A one-line fix IS a whole follow-up range, so there
+    // any diff is enough: the floor would skip every core seat on the smallest fixes.
+    complete: diff.included && (Boolean(input.followUpClause) || diff.body.length >= DIFF_USEFUL_FLOOR),
     objective: input.objective,
     pr: input.pr,
     repo: input.repo,
