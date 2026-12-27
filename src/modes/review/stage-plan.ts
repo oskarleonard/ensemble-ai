@@ -13,7 +13,7 @@ import { linkableUrl } from './pr-conversation';
 // path; the text posted is the gate's own `postableBody`, and this module only decides WHERE it
 // lands and wraps it.
 //
-//   • verified bugs        → INLINE comments (the main event); a doc the diff made false goes with them
+//   • verified bugs        → INLINE comments (the main event); a doc the diff made false and a test gap go with them
 //   • quality findings     → a COLLAPSED section of the summary body, never inline prose
 //   • gate-verified small replacements → inline ```suggestion``` blocks, HARD-CAPPED (posture)
 //   • already raised here  → listed once in the summary with a link, never a second thread
@@ -241,7 +241,7 @@ export function planPlacement(
       quality.push(r);
       continue;
     }
-    // A verified bug, or a doc this diff made false (`docs`, placed like a bug): inline when it is
+    // A verified bug, a doc this diff made false (`docs`) or a test gap (`tests`), all placed like a bug: inline when it is
     // anchorable AND clears the consumer's severity floor. Otherwise it still posts — in the summary — because dropping a verified bug is never the
     // conservative choice.
     if (anchorable(r, opts.prHunks) && meetsInlineFloor(effectiveSeverity(r), opts.posture.inlineSeverityFloor)) {
@@ -372,10 +372,12 @@ export interface SummaryBodyInput {
 export function renderSummaryBody(input: SummaryBodyInput): string {
   const { headSha, plan, reviewerIds } = input;
   const { counts } = plan;
-  // An inline `docs` finding is not a bug, so it is counted on its own line, and only when there is
-  // one: a review without any reads byte-identically to before the class existed.
-  const docs = plan.inline.filter((p) => !p.suggestion && p.record.postableClass === 'docs').length;
-  const bugs = counts.inline - counts.suggestions - docs;
+  // An inline `docs` or `tests` finding is not a bug, so each is counted on its own line, and only when
+  // there is one: a review without any reads byte-identically to before the classes existed.
+  const inlineOf = (c: string): number => plan.inline.filter((p) => !p.suggestion && p.record.postableClass === c).length;
+  const docs = inlineOf('docs');
+  const tests = inlineOf('tests');
+  const bugs = counts.inline - counts.suggestions - docs - tests;
   const out: string[] = [
     '## 🔭 ensemble-ai — cross-vendor review',
     STAGE_MARKER,
@@ -386,6 +388,7 @@ export function renderSummaryBody(input: SummaryBodyInput): string {
     '',
     `- **${bugs}** verified bug(s) commented inline`,
     ...(docs > 0 ? [`- **${docs}** wrong doc(s) or comment(s), commented inline`] : []),
+    ...(tests > 0 ? [`- **${tests}** test gap(s), commented inline`] : []),
     `- **${counts.suggestions}** one-click suggestion(s)`,
     `- **${counts.quality}** structural simplification(s)`,
     `- **${counts.unanchored}** further verified finding(s) without a line anchor`,

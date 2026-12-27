@@ -145,7 +145,7 @@ const SCOPE_CLAUSE = `
 - SCOPE (worktree evidence): a finding whose host line says "file is NOT in this diff" points at
   code this PR did not change. It is THIS PR's defect ONLY if a hunk of this diff causes it — a
   changed caller, a removed guard, a renamed symbol the untouched file still depends on, a table
-  added without its grant. On an "agree" or "partial" for such a finding you MUST send
+  added without its grant, a doc or comment whose statement a changed line made false. On an "agree" or "partial" for such a finding you MUST send
   "dependsOn": {"file","line"} naming an ADDED or REMOVED line inside the diff that makes the
   untouched code wrong; the host resolves it against the pinned hunks (an unchanged context line
   does not count). If the defect would be there with this PR reverted — the same bytes exist
@@ -353,8 +353,12 @@ The verdict decides what (if anything) gets posted to the PR, so it must be POST
 - "class" (agree/partial): where this belongs on someone else's pull request. "bug" = a correctness
   or security DEFECT — it earns an inline comment. "docs" = a doc, comment, diagram or changelog in
   this repo that the diff makes FALSE (it states what the code no longer does), or one the diff adds
-  that is wrong — inline too. "quality" = a structural simplification (dead branch, narrower scope, a
-  reinvented utility), and also a MISSING doc or doc style — real, but it rides a collapsed summary
+  that is wrong — inline too. "tests" = a behaviour or branch the diff ADDS that no test executes (a test
+  that replaces the code holding the branch with a stand-in, or runs its query on another database
+  engine than production, does not execute it), or a test that cannot fail (it still passes with the
+  change reverted) — inline too. "tests" is a gap in the tests ALONE: a finding that also shows wrong
+  behaviour is "bug". Its "tldr" says what a later change can break with no test failing. "quality" =
+  a structural simplification (dead branch, narrower scope, a reinvented utility), and also a MISSING doc or doc style — real, but it rides a collapsed summary
   section, never inline prose. Default when you omit it: "bug".
 - "kernel" (optional, partial ONLY): when the claims you VERIFIED — the body minus your ops —
   already support a small self-contained fix on their own, send {"fix": "<one imperative sentence,

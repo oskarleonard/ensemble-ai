@@ -178,7 +178,7 @@ Outside macOS the codex seat falls back to the packet.
 
 **Reachability is a worktree question too.** For a finding about an edge case, the worktree-fed gate asks who gets into that state, and by which path through the code at the reviewed commit. A named actor and path keeps the finding, and so does doubt. The gate drops it only when it can cite the guard that closes every path: the verdict is then a plain `unverified` whose reason starts `unreachable:`, which never posts. A guard counts only if the code enforces the invariant that rules out the failure on every path, concurrent requests included. A static type at a boundary, today's callers, an unenforced order of writes, a guard newer than the stored data, "the UI never sends it" and "it would be rare" close no path. The rule lives in the prompt alone: the host verifies nothing here, so the drop stays in the trail for a human to read. `execution-decidable:` and `pre-existing:` come first.
 
-**The Claude producer** in worktree mode runs the built-in `/code-review` methodology (bugs + structural quality — never style or naming nits) with whole-project context, and maps its findings into the same schema Codex and Grok emit. One Claude producer, not two: same-family corroboration is weak signal and pure dedup load.
+**The Claude producer** in worktree mode runs the built-in `/code-review` methodology (bugs, test gaps, statements the change made false and structural quality — never style or naming nits) with whole-project context, and maps its findings into the same schema Codex and Grok emit. One Claude producer, not two: same-family corroboration is weak signal and pure dedup load.
 
 ### CI evidence — the checks' own output, in the packet
 
@@ -211,7 +211,7 @@ refused — was printed verbatim in a *green* job whose validation step downgrad
 
 A confirmed finding can still be wrong to post: the PR already says it, it rests on a guess about a
 package, it hits nobody, or nobody ran it. The gate answers those questions as **data** on each record of
-`gate-verdicts.json` (trail schema **v14**). Every field is optional. The gate claims, the host verifies,
+`gate-verdicts.json` (trail schema **v15**). Every field is optional. The gate claims, the host verifies,
 and a field that fails its check is dropped with a warning while the verdict stands. Only one of them moves
 a verdict (`dependency-code`), and none moves a severity or the exit code.
 
@@ -271,13 +271,14 @@ authority is absolute, and nothing appears under your name without your click �
 | --- | --- | --- |
 | Verified bug | inline comment on its line | the main event |
 | A doc, comment, diagram or changelog the change makes **false** (`class: "docs"`) | inline, like a bug | it misleads the next reader; a doc that is only missing stays a quality finding |
+| A behaviour the change adds that **no test executes**, or a test that cannot fail (`class: "tests"`) | inline, like a bug | the next change to that code breaks it with nothing to say so; it carries no `reach`, because nobody "hits" a missing test |
 | A verified finding somebody **already raised** on this PR | one **collapsed** "Already raised on this PR" section, with the link | a second thread on a point the author has read is noise |
 | Quality finding (structural simplification) | a **collapsed** `<details>` section of the summary | the author reads or ignores it in one gesture; their AI assistant consumes all of it |
 | Gate-verified small replacement | inline ` ```suggestion ` block, **hard-capped at 3** | one-click apply is a gift, not a nag |
 | A verified finding with no in-diff anchor, or one citing a **deleted** line | the summary body | dropping a verified bug is never the conservative choice — and GitHub rejects a RIGHT-side comment on a line that only exists on the left, which would fail the whole staged review |
 
 **No model runs in the posting path.** The gate — which already read the diff — assigns each finding
-its `class` (`bug` / `docs` / `quality`) and may attach a `suggestion`, both validated by the host under the
+its `class` (`bug` / `docs` / `tests` / `quality`) and may attach a `suggestion`, both validated by the host under the
 same no-new-entity rule the edit-ops obey: a replacement may introduce no identifier, path, or
 number absent from the reviewer's body or its cited hunk. The posting step then reads the stored
 `postableBody` and wraps it. Reviewer text is untrusted, so two markup vectors are neutralized on
@@ -345,7 +346,7 @@ It is a **fence, not a dispatcher**: it never reroutes for you and never pushes 
   The moment Munin passes a **repo location** it is *requesting* worktree evidence and must check
   realized-vs-intended on the receipt (`isDiffReviewed` reports `evidence-degraded` and names the
   seat). New `gate-verdicts.json` fields are additive — dashboard validation must keep scoping by
-  `meta.kind`. The trail schema is now **v14**, and every version since v2 only added
+  `meta.kind`. The trail schema is now **v15**, and every version since v2 only added
   fields; a reader that ignores unknown keys is unaffected.
 ### The holistic lens — one seat that reads the whole project
 `--holistic` (**default off**) adds an Anthropic seat (default **`opus @ high`** — a single MED-capped seat needs less than the producer bar; pin it per fire with `--holistic-model`/`--holistic-effort`, or per machine under a `holistic` key in `voices.json`) that reviews the change *against the tree it lands in*: a helper that **reinvents** one already living elsewhere in the project (usually in a file the diff never touches), a **convention** the diff drifts from, a design that collapses to something **simpler**. It is a seat in the registry — switched by the consumer's review-depth policy — not a parallel pipeline. Its findings flow through the same gate → edit-ops → dedup → posting machinery as everyone else's, and the gate stays a judge: it never generates findings of its own.

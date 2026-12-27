@@ -35,7 +35,7 @@ describe('the one Claude producer — /code-review methodology seat', () => {
     expect(prompt).toContain('SELF-CHECK every candidate finding');
   });
 
-  it('runs the six miss-class hunts human reviewers proved seats skip (incidents 2026-08-10, 2026-09-02, 2026-10-14)', () => {
+  it('runs the six incident hunts human reviewers proved seats skip (incidents 2026-08-10, 2026-09-02, 2026-10-14)', () => {
     // incident 2026-10-14: one shared OpenAPI 404 description edited in place — 139 operations
     // reference it, 4 of them admin-key where the new text is false; no seat asked who uses it.
     expect(prompt).toContain('SHARED-DEFINITION BLAST RADIUS');
@@ -91,6 +91,33 @@ describe('the one Claude producer — /code-review methodology seat', () => {
   it('calibrates the quality lens: structural only, NEVER style/naming nits', () => {
     expect(prompt).toMatch(/NEVER report style, naming, formatting/);
     expect(prompt).toMatch(/reinvented utilities/);
+  });
+
+  // Measured 2026-12-27: missing tests and statements a change made false were the two largest groups
+  // of points human reviewers raised after a run. Each hunt reports a list under one finding.
+  it('runs the two list hunts: untested new branches per package, stale statements per file', () => {
+    expect(prompt).toContain('Eight hunts reviews are known to skip');
+    expect(prompt).toContain('UNTESTED NEW BRANCH');
+    expect(prompt).toMatch(/name the\s+test that EXECUTES it/);
+    expect(prompt).toMatch(/ONE finding per package or\s+directory, each branch with its file:line/);
+    // The gate is shown a capped body and posts the whole one on an agree: a list must fit the cap.
+    expect(prompt).toMatch(/at most 12 per finding, the riskiest first, then\s+the count of the rest/);
+    expect(prompt).toMatch(/replaces the code that\s+HOLDS the branch with a stand-in/);
+    expect(prompt).toMatch(/the branch is a query and the test runs it on a\s+different database engine than production/);
+    expect(prompt).toMatch(/one already reported\s+under TEST EFFECTIVENESS is not repeated here/);
+    expect(prompt).toContain('STALE STATEMENT SWEEP');
+    // The seat's findings must anchor in the pull request's own repository, not a companion's.
+    expect(prompt).toMatch(/grep the OLD term in this repository's docs, runbooks, test\s+scenarios/);
+    expect(prompt).toMatch(/ONE finding per file, each statement with its\s+file:line/);
+    expect(prompt).toMatch(/says what OTHER code does — open that code/);
+    // Both sit inside step 2, before the simplify lens.
+    expect(prompt.indexOf('STALE STATEMENT SWEEP')).toBeLessThan(prompt.indexOf('3. Then the simplify lens'));
+    expect(prompt.indexOf('SHARED-DEFINITION BLAST RADIUS')).toBeLessThan(prompt.indexOf('UNTESTED NEW BRANCH'));
+  });
+
+  it('the lens does not drop those two as nits', () => {
+    expect(prompt).toContain('A new failure branch that no test runs, and a statement in a doc or comment that the change made false, count as defects here.');
+    expect(prompt.indexOf('count as defects here')).toBeLessThan(prompt.indexOf('NEVER report style'));
   });
 
   it('pins the ensemble schema so one parser serves every seat', () => {

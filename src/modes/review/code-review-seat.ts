@@ -59,6 +59,13 @@ export const COLD_PEER_ROLE =
 // the worst miss (an enum-cast index predicate no PostgreSQL accepts) had been RAISED earlier
 // and argued away instead of run.
 //
+// Extended 2026-12-27 (measured): two hunts for what a functional read leaves out, UNTESTED NEW BRANCH
+// and STALE STATEMENT SWEEP. Of the points human reviewers raised after a review run, missing tests
+// and statements the change made false were the two largest groups the producer did not report. In a
+// replay on five merged pull requests, the method with these two hunts matched 13 of 43 such points
+// against 7 without them (7 against 4 of the 19 important ones). Both report a LIST under one
+// finding, per package and per document, so a large change does not become thirty comments.
+//
 // Extended 2026-09-02 (incident 2026-09-02): the fifth hunt (WRAPPER-BOUNDARY TRACE). The
 // costliest human-caught bug lived ACROSS a package boundary — a numeric-input wrapper dropped
 // its library's change-source metadata, so a display round-trip silently rewrote submitted
@@ -112,7 +119,7 @@ export const OPERATOR_REVIEW_METHOD = `## How to review (in this order)
 2. Hunt FUNCTIONAL BUGS first: correctness defects, broken edge cases, regressions of
    behavior the diff did not intend to change, authorization gaps, contract drift (API
    shapes, DB writes, event payloads), and state/concurrency hazards.
-   Six hunts reviews are known to skip — run each explicitly:
+   Eight hunts reviews are known to skip — run each explicitly:
    - NEW GUARD, EVERY ROUTE: when the diff adds a guard or invariant check, enumerate EVERY
      code path that reaches the protected operation (grep the entry points, count the call
      sites) and verify each path passes through it. A guard on two of four routes is a
@@ -141,6 +148,20 @@ export const OPERATOR_REVIEW_METHOD = `## How to review (in this order)
      in mind and false for the admin-key operations that share the same component is a finding,
      and the reference list is its proof (one shared 404 description, 139 operations, 4 of them
      admin-key: the reviewers read the one changed line and never asked who else uses it).
+   - UNTESTED NEW BRANCH: list each branch the diff adds that handles a failure or a special
+     case — an error return, a guard, an early stop, a fallback, a mapping row — and name the
+     test that EXECUTES it. Report the branches with no such test as ONE finding per package or
+     directory, each branch with its file:line: at most 12 per finding, the riskiest first, then
+     the count of the rest. A test does not execute a branch when it replaces the code that
+     HOLDS the branch with a stand-in, or when the branch is a query and the test runs it on a
+     different database engine than production. Report each gap once: one already reported
+     under TEST EFFECTIVENESS is not repeated here.
+   - STALE STATEMENT SWEEP: when the diff changes a behavior, a name, a status, an error text, a
+     default or a config key, grep the OLD term in this repository's docs, runbooks, test
+     scenarios, example env files, API descriptions, metric descriptions and code comments.
+     Report the statements that are now false as ONE finding per file, each statement with its
+     file:line. Check the statements the diff ADDS the same way: a new comment or doc line that
+     says what OTHER code does — open that code.
 3. Then the simplify lens: a utility that already exists and was reinvented, a simpler
    function shape, dead or unreachable branches, scope that silently narrowed or widened.
 4. SELF-CHECK every candidate finding before reporting it: re-read the code at the PR head
@@ -171,7 +192,8 @@ export const OPERATOR_REVIEW_METHOD = `## How to review (in this order)
      when its own output contradicts it.`;
 
 // Quality-lens calibration (Oskar): structural simplification only. Never style/naming/format.
-export const QUALITY_LENS = `Report BUGS and STRUCTURAL quality only: correctness defects, scope-narrowing, simpler function shape, dead branches, and reinvented utilities. NEVER report style, naming, formatting, or import-ordering nits — they are noise on someone else's pull request.`;
+// The last sentence keeps the two list hunts of step 2 from being dropped as nits.
+export const QUALITY_LENS = `Report BUGS and STRUCTURAL quality only: correctness defects, scope-narrowing, simpler function shape, dead branches, and reinvented utilities. A new failure branch that no test runs, and a statement in a doc or comment that the change made false, count as defects here. NEVER report style, naming, formatting, or import-ordering nits — they are noise on someone else's pull request.`;
 
 // The ensemble finding schema, restated for the seat so its reply parses through the SAME
 // parseFindings path codex and grok use (symmetry IS robustness — one parser, no per-seat drift).

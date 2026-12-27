@@ -175,6 +175,8 @@ describe('renderGatePrompt — the reference-not-found cause is taught ONLY on w
   it('a worktree-fed gate is told the SCOPE rule (dependsOn / pre-existing); a packet gate is not', () => {
     const wt = renderGatePrompt(findings, injections, 'worktree');
     expect(wt).toContain('SCOPE (worktree evidence)');
+    // A doc in a file the PR does not touch has the same bytes with the PR reverted, and is still this PR's defect.
+    expect(wt.replace(/\s+/g, ' ')).toContain('a doc or comment whose statement a changed line made false');
     expect(wt).toContain('"dependsOn"');
     expect(wt).toContain('PRE-EXISTING');
     const pk = renderGatePrompt(findings, injections, 'packet');
@@ -343,6 +345,21 @@ describe('renderGatePrompt — the self-checks', () => {
     const prompt = flat('packet');
     expect(prompt).toContain('"docs" = a doc, comment, diagram or changelog in this repo that the diff makes FALSE');
     expect(prompt).toContain('also a MISSING doc or doc style');
+  });
+
+  it('class tests is a gap in the tests alone: a behaviour no test executes, or a test that cannot fail', () => {
+    for (const evidence of ['packet', 'worktree'] as const) {
+      const prompt = flat(evidence);
+      expect(prompt).toContain('"tests" = a behaviour or branch the diff ADDS that no test executes');
+      expect(prompt).toContain('a test that cannot fail (it still passes with the change reverted)');
+      // What the seat's hunt does not count as a test must be in the definition, or the gate classes it "bug".
+      expect(prompt).toContain('replaces the code holding the branch with a stand-in, or runs its query on another database engine than production');
+      // Precedence, so a real defect keeps its class, and a tldr the class can honestly write.
+      expect(prompt).toContain('"tests" is a gap in the tests ALONE: a finding that also shows wrong behaviour is "bug".');
+      expect(prompt).toContain('Its "tldr" says what a later change can break with no test failing.');
+    }
+    // Reach rides class "bug" only, so a test gap gets none and no host can hold it for an unshown reach.
+    expect(flat('worktree')).toContain('send it on every "agree" and "partial" of class "bug", and on nothing else');
   });
 
   it('reach is taught ONLY on worktree evidence', () => {

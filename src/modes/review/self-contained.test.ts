@@ -1232,7 +1232,7 @@ describe('runProductStage — the documents vs the change, its quotes verified a
     expect(rec).toMatchObject({ docRef: { key: 'ACME-12', quote: STATUS }, docVerified: true, downgradeReason: null, effectiveVerdict: 'agree', postableStatus: 'postable', severity: 'medium' });
     expect(rec?.postableBody?.endsWith('\n\n**Doc:** ACME-12 — "2. Suspend writes the status “suspended” to the member record."')).toBe(true);
     const trail = JSON.parse(fs.readFileSync(path.join(dir, 'gate-verdicts.json'), 'utf8'));
-    expect(trail.schemaVersion).toBe(14);
+    expect(trail.schemaVersion).toBe(15);
     expect(trail.verdicts.find((v: { findingId: string }) => v.findingId === 'product#1').docVerified).toBe(true);
     expect(renderClaudeLayer(res).join('\n')).toContain('product seat — read the change against the product docs');
     fs.rmSync(base, { force: true, recursive: true });

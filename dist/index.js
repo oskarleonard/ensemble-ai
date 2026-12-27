@@ -5997,7 +5997,7 @@ var OPERATOR_REVIEW_METHOD = `## How to review (in this order)
 2. Hunt FUNCTIONAL BUGS first: correctness defects, broken edge cases, regressions of
    behavior the diff did not intend to change, authorization gaps, contract drift (API
    shapes, DB writes, event payloads), and state/concurrency hazards.
-   Six hunts reviews are known to skip \u2014 run each explicitly:
+   Eight hunts reviews are known to skip \u2014 run each explicitly:
    - NEW GUARD, EVERY ROUTE: when the diff adds a guard or invariant check, enumerate EVERY
      code path that reaches the protected operation (grep the entry points, count the call
      sites) and verify each path passes through it. A guard on two of four routes is a
@@ -6026,6 +6026,20 @@ var OPERATOR_REVIEW_METHOD = `## How to review (in this order)
      in mind and false for the admin-key operations that share the same component is a finding,
      and the reference list is its proof (one shared 404 description, 139 operations, 4 of them
      admin-key: the reviewers read the one changed line and never asked who else uses it).
+   - UNTESTED NEW BRANCH: list each branch the diff adds that handles a failure or a special
+     case \u2014 an error return, a guard, an early stop, a fallback, a mapping row \u2014 and name the
+     test that EXECUTES it. Report the branches with no such test as ONE finding per package or
+     directory, each branch with its file:line: at most 12 per finding, the riskiest first, then
+     the count of the rest. A test does not execute a branch when it replaces the code that
+     HOLDS the branch with a stand-in, or when the branch is a query and the test runs it on a
+     different database engine than production. Report each gap once: one already reported
+     under TEST EFFECTIVENESS is not repeated here.
+   - STALE STATEMENT SWEEP: when the diff changes a behavior, a name, a status, an error text, a
+     default or a config key, grep the OLD term in this repository's docs, runbooks, test
+     scenarios, example env files, API descriptions, metric descriptions and code comments.
+     Report the statements that are now false as ONE finding per file, each statement with its
+     file:line. Check the statements the diff ADDS the same way: a new comment or doc line that
+     says what OTHER code does \u2014 open that code.
 3. Then the simplify lens: a utility that already exists and was reinvented, a simpler
    function shape, dead or unreachable branches, scope that silently narrowed or widened.
 4. SELF-CHECK every candidate finding before reporting it: re-read the code at the PR head
@@ -6054,7 +6068,7 @@ var OPERATOR_REVIEW_METHOD = `## How to review (in this order)
      is an error is a DOWNGRADED FAILURE \u2014 a finding candidate: locate the code in the diff that
      produced it and quote what the machine reported. A green job is not proof of correctness
      when its own output contradicts it.`;
-var QUALITY_LENS = `Report BUGS and STRUCTURAL quality only: correctness defects, scope-narrowing, simpler function shape, dead branches, and reinvented utilities. NEVER report style, naming, formatting, or import-ordering nits \u2014 they are noise on someone else's pull request.`;
+var QUALITY_LENS = `Report BUGS and STRUCTURAL quality only: correctness defects, scope-narrowing, simpler function shape, dead branches, and reinvented utilities. A new failure branch that no test runs, and a statement in a doc or comment that the change made false, count as defects here. NEVER report style, naming, formatting, or import-ordering nits \u2014 they are noise on someone else's pull request.`;
 var SCHEMA_BLOCK = `{"summary":"<one sentence>","findings":[{"title":"<short>","body":"<what is wrong, why, and the fix>","severity":"high|medium|low","confidence":"high|medium|low","evidence":{"file":"<repo-relative path>","line":<number>}}]}`;
 function renderCodeReviewSeatPrompt(args) {
   const history = args.history ? `
@@ -7117,8 +7131,10 @@ function alreadyRaised(records) {
 function renderSummaryBody(input) {
   const { headSha, plan, reviewerIds } = input;
   const { counts } = plan;
-  const docs = plan.inline.filter((p) => !p.suggestion && p.record.postableClass === "docs").length;
-  const bugs = counts.inline - counts.suggestions - docs;
+  const inlineOf = (c) => plan.inline.filter((p) => !p.suggestion && p.record.postableClass === c).length;
+  const docs = inlineOf("docs");
+  const tests = inlineOf("tests");
+  const bugs = counts.inline - counts.suggestions - docs - tests;
   const out = [
     "## \u{1F52D} ensemble-ai \u2014 cross-vendor review",
     STAGE_MARKER,
@@ -7127,6 +7143,7 @@ function renderSummaryBody(input) {
     "",
     `- **${bugs}** verified bug(s) commented inline`,
     ...docs > 0 ? [`- **${docs}** wrong doc(s) or comment(s), commented inline`] : [],
+    ...tests > 0 ? [`- **${tests}** test gap(s), commented inline`] : [],
     `- **${counts.suggestions}** one-click suggestion(s)`,
     `- **${counts.quality}** structural simplification(s)`,
     `- **${counts.unanchored}** further verified finding(s) without a line anchor`
