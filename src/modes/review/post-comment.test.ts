@@ -155,6 +155,15 @@ describe('renderReviewComment', () => {
     expect(follow.slice(4)).toEqual(whole.slice(2));
   });
 
+  it("a finding the host demoted on a follow-up run is not called pre-existing: it can be this pull request's own earlier code", () => {
+    const demoted = (reason: string) =>
+      renderReviewComment(
+        renderInput({ claudeLayer: claudeLayer({ gateVerdicts: [gateRecord({ downgradeReason: 'pre-existing', effectiveVerdict: 'unverified', reason })] }) })
+      );
+    expect(demoted('outside the follow-up range: the cited code is not in the changes since 1234567')).toContain('_(host: outside the follow-up range)_');
+    expect(demoted('pre-existing: the cited code is outside this diff')).toContain('_(host: pre-existing)_');
+  });
+
   it('renders the full comment: synthesis + gate verdicts + per-reviewer findings + footer', () => {
     const body = renderReviewComment(renderInput());
     // header + headline

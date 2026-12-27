@@ -13,6 +13,13 @@ export interface FollowUp {
 
 export const sha7 = (sha: string): string => sha.slice(0, 7);
 
+// How the host's demotion of a finding outside the range is named. The stored code stays
+// 'pre-existing' (readers of the trail match on it); a person reads this label, because the code can
+// come from this pull request's earlier commits.
+export const OUTSIDE_FOLLOW_UP_RANGE = 'outside the follow-up range';
+export const hostDemotionLabel = (r: { downgradeReason?: string | null; reason?: string | null }): string =>
+  r.downgradeReason === 'pre-existing' && r.reason?.startsWith(OUTSIDE_FOLLOW_UP_RANGE) ? OUTSIDE_FOLLOW_UP_RANGE : (r.downgradeReason ?? '');
+
 // What every page a person reads opens with (the staged summary, the PR comment, the coverage
 // overview), so none of them passes for a review of the whole pull request.
 export const followUpSentence = (head: string, sinceSha: string): string =>
@@ -68,7 +75,8 @@ function sectionPath(f: FileDiff): string {
     const sides = /^diff --git (.+)$/m.exec(header)?.[1] ?? '';
     const middle = (sides.length - 1) / 2;
     const [a, b] = [sides.slice(0, middle), sides.slice(middle + 1)];
-    if (a.startsWith('a/') && b === `b/${a.slice(2)}`) return b.slice(2);
+    // Trimmed as diff.ts pathOfSection trims the same path in a text section: both keys must agree.
+    if (a.startsWith('a/') && b === `b/${a.slice(2)}`) return b.slice(2).trim();
   }
   const quoted = /^\+\+\+ "b\/(.+)"$/m.exec(header) ?? /^--- "a\/(.+)"$/m.exec(header) ?? /^diff --git .+ "b\/(.+)"$/m.exec(header);
   // A rename can quote one side only; `+++`/`rename to` name the side the file is on at the head.

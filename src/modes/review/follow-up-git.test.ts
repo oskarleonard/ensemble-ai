@@ -99,6 +99,22 @@ describe("restrictToPrFiles over real git output — a fix that takes a file out
   });
 });
 
+describe('restrictToPrFiles over real git output — a file name that starts or ends with a space', () => {
+  // A text section's path is read trimmed (diff.ts pathOfSection), so the header-only path must be too.
+  it('a mode change alone keeps the file the PR edited', () => {
+    write('src/run ', '#!/bin/sh\necho run\n');
+    write(' lead.sh', '#!/bin/sh\necho lead\n');
+    const since = commit('work');
+    for (const name of ['src/run ', ' lead.sh']) {
+      git('update-index', '--chmod=+x', name);
+      fs.chmodSync(path.join(repo, name), 0o755);
+    }
+    commit('fix');
+    expect(git('diff', `${since}...pr`)).not.toMatch(/^(?:---|\+\+\+) /m);
+    expect(restricted(since)).toMatchObject({ dropped: [], kept: ['lead.sh', 'src/run'] });
+  });
+});
+
 describe('restrictToPrFiles over real git output — a directory whose name holds ` b/`', () => {
   it('a section with no ---/+++ line (mode, empty file, binary) still names its own path', () => {
     write('dir b/run.sh', '#!/bin/sh\necho run\necho more\n');

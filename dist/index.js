@@ -3577,6 +3577,8 @@ import nodePath from "path";
 
 // src/modes/review/follow-up.ts
 var sha7 = (sha) => sha.slice(0, 7);
+var OUTSIDE_FOLLOW_UP_RANGE = "outside the follow-up range";
+var hostDemotionLabel = (r) => r.downgradeReason === "pre-existing" && r.reason?.startsWith(OUTSIDE_FOLLOW_UP_RANGE) ? OUTSIDE_FOLLOW_UP_RANGE : r.downgradeReason ?? "";
 var followUpSentence = (head, sinceSha) => `Follow-up review at \`${head}\`: only the changes since \`${sha7(sinceSha)}\`, not the whole pull request.`;
 var SINCE_NEEDS_PR_URL = "--since needs a PR bound to a commit: pass the full PR URL (https://github.com/<owner>/<repo>/pull/<N>). A bare --pr <N>, --diff-file, stdin, --staged, --working-tree or a commit range has no PR head to compare with";
 function sinceFlagError(raw, combo = {}) {
@@ -3610,7 +3612,7 @@ function sectionPath(f) {
     const sides = /^diff --git (.+)$/m.exec(header)?.[1] ?? "";
     const middle = (sides.length - 1) / 2;
     const [a, b] = [sides.slice(0, middle), sides.slice(middle + 1)];
-    if (a.startsWith("a/") && b === `b/${a.slice(2)}`) return b.slice(2);
+    if (a.startsWith("a/") && b === `b/${a.slice(2)}`) return b.slice(2).trim();
   }
   const quoted = /^\+\+\+ "b\/(.+)"$/m.exec(header) ?? /^--- "a\/(.+)"$/m.exec(header) ?? /^diff --git .+ "b\/(.+)"$/m.exec(header);
   if (!quoted || /^(?:\+\+\+ b\/|rename to [^"])/m.test(header)) return f.path;
@@ -9933,6 +9935,7 @@ export {
   MODES,
   MODE_ALIASES,
   OPERATOR_REVIEW_METHOD,
+  OUTSIDE_FOLLOW_UP_RANGE,
   PACKET_BUDGETS,
   POLICY_VERSIONS,
   POLICY_VERSION_EVIDENCE,
@@ -10078,6 +10081,7 @@ export {
   hasRaisedInput,
   holisticCapWasLifted,
   homeReadDenyRules,
+  hostDemotionLabel,
   intentClause,
   isCommitSha,
   isConventionsDoc,

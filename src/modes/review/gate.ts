@@ -11,7 +11,7 @@ import { type RunReviewOpts } from '../../reviewers/codex';
 
 import { isUsageLimitFailure } from './claude';
 import type { EvidenceClass } from './evidence';
-import { sha7 } from './follow-up';
+import { hostDemotionLabel, OUTSIDE_FOLLOW_UP_RANGE, sha7 } from './follow-up';
 import { execGit } from './git-exec';
 import type { GitRun } from './worktree';
 import { type ClusterInfo, clusterPostable, shareRaised } from './gate-dedup';
@@ -1161,7 +1161,7 @@ export function reconcileGateVerdicts(
     if (scope && scope.kind === 'pre-existing' && (e.verdict === 'agree' || e.verdict === 'partial')) {
       if (e.dependsOn && e.dependsOn !== 'none')
         warnings.push(
-          `gate: "dependsOn" on ${f.findingId} (${e.dependsOn.file}:${e.dependsOn.line}) resolves to no hunk of the pinned diff — demoted to pre-existing`
+          `gate: "dependsOn" on ${f.findingId} (${e.dependsOn.file}:${e.dependsOn.line}) resolves to no hunk of the pinned diff — demoted${opts.sinceSha ? `: ${OUTSIDE_FOLLOW_UP_RANGE}` : ' to pre-existing'}`
         );
       return {
         ...base,
@@ -1171,7 +1171,7 @@ export function reconcileGateVerdicts(
         rawVerdict,
         reason: `${
           opts.sinceSha
-            ? `outside the follow-up range: the cited code is not in the changes since ${sha7(opts.sinceSha)} and the gate named no hunk of them it depends on — it is from this pull request's earlier commits or from the base branch, which this run did not review`
+            ? `${OUTSIDE_FOLLOW_UP_RANGE}: the cited code is not in the changes since ${sha7(opts.sinceSha)} and the gate named no hunk of them it depends on — it is from this pull request's earlier commits or from the base branch, which this run did not review`
             : 'pre-existing: the cited code is outside this diff and the gate named no hunk of the change it depends on — true at the head, not caused by this PR (a rebase or the base branch may already carry the fix)'
         } — ${e.reason || 'no reason given'}`,
         scope,
@@ -1531,7 +1531,7 @@ export function renderGateVerdicts(
     for (const r of records) {
       const where = evidenceRef(r.file, r.line, s);
       const dg = r.downgradeReason
-        ? `  (host: ${r.downgradeReason}${r.scope?.movedOnBase === true ? ' · the base already changed this file — a rebase picks it up' : ''})`
+        ? `  (host: ${hostDemotionLabel(r)}${r.scope?.movedOnBase === true ? ' · the base already changed this file — a rebase picks it up' : ''})`
         : r.scope?.movedOnBase === true
           ? '  (base already changed this file since the branch point)'
           : '';

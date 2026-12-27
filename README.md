@@ -389,7 +389,8 @@ and which test covers it. The gate is told the same scope.
   `--stage` JSON line. `regate` and `reseat` read it from there, so a healed run keeps its scope.
 - **The gate's scope.** With `--repo`, the host demotes a finding on a file outside the range that no
   changed line causes, and the stored reason says that this run did not review that code. Inside a file the
-  range touches, only the gate's prompt holds the scope: the host demotes nothing there.
+  range touches, only the gate's prompt holds the scope: the host demotes nothing there. Without `--repo`
+  the host demotes nothing outside the range either, as on any run with packet evidence.
 - **Every page says it is a follow-up**: the `--post-comment` title and first line, the staged summary, and
   `coverage-overview.md` name the earlier head and say "not the whole pull request".
 - **`--stage`** puts a finding in the summary body when its line is not in the PR's own diff (the fix put the

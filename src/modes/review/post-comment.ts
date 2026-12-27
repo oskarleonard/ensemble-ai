@@ -12,7 +12,7 @@ import { evidenceRef, SEVERITY_LABEL, SEVERITY_ORDER } from '../../core/findings
 import { scrubControl } from '../../core/sanitize';
 import type { StoredReview } from '../../core/types';
 
-import { followUpSentence, sha7 } from './follow-up';
+import { followUpSentence, hostDemotionLabel, sha7 } from './follow-up';
 import type { GateVerdict, GateVerdictRecord } from './gate';
 import { verdictCounts } from './gate';
 import { classifySecurityFinding, type ReviewProfile, stripSecurityTag } from './profile';
@@ -198,7 +198,7 @@ function gateSection(records: GateVerdictRecord[], trailWritten: boolean): strin
     const reason = r.reason ? ` — ${md(r.reason)}` : '';
     const movedNote = r.scope?.movedOnBase === true ? 'already changed on the base branch — a rebase picks it up' : '';
     const dg = r.downgradeReason
-      ? `  _(host: ${md(r.downgradeReason)}${movedNote ? `; ${movedNote}` : ''})_`
+      ? `  _(host: ${md(hostDemotionLabel(r))}${movedNote ? `; ${movedNote}` : ''})_`
       : movedNote
         ? `  _(${movedNote})_`
         : '';

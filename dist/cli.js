@@ -4235,6 +4235,8 @@ function acquireDiff(opts) {
 
 // src/modes/review/follow-up.ts
 var sha7 = (sha) => sha.slice(0, 7);
+var OUTSIDE_FOLLOW_UP_RANGE = "outside the follow-up range";
+var hostDemotionLabel = (r) => r.downgradeReason === "pre-existing" && r.reason?.startsWith(OUTSIDE_FOLLOW_UP_RANGE) ? OUTSIDE_FOLLOW_UP_RANGE : r.downgradeReason ?? "";
 var followUpSentence = (head, sinceSha) => `Follow-up review at \`${head}\`: only the changes since \`${sha7(sinceSha)}\`, not the whole pull request.`;
 var SINCE_NEEDS_PR_URL = "--since needs a PR bound to a commit: pass the full PR URL (https://github.com/<owner>/<repo>/pull/<N>). A bare --pr <N>, --diff-file, stdin, --staged, --working-tree or a commit range has no PR head to compare with";
 function sinceFlagError(raw, combo = {}) {
@@ -4268,7 +4270,7 @@ function sectionPath(f) {
     const sides = /^diff --git (.+)$/m.exec(header)?.[1] ?? "";
     const middle = (sides.length - 1) / 2;
     const [a, b] = [sides.slice(0, middle), sides.slice(middle + 1)];
-    if (a.startsWith("a/") && b === `b/${a.slice(2)}`) return b.slice(2);
+    if (a.startsWith("a/") && b === `b/${a.slice(2)}`) return b.slice(2).trim();
   }
   const quoted = /^\+\+\+ "b\/(.+)"$/m.exec(header) ?? /^--- "a\/(.+)"$/m.exec(header) ?? /^diff --git .+ "b\/(.+)"$/m.exec(header);
   if (!quoted || /^(?:\+\+\+ b\/|rename to [^"])/m.test(header)) return f.path;
@@ -11957,7 +11959,7 @@ function reconcileGateVerdicts(findings, parsed, opts = {}) {
     if (scope && scope.kind === "pre-existing" && (e.verdict === "agree" || e.verdict === "partial")) {
       if (e.dependsOn && e.dependsOn !== "none")
         warnings.push(
-          `gate: "dependsOn" on ${f.findingId} (${e.dependsOn.file}:${e.dependsOn.line}) resolves to no hunk of the pinned diff \u2014 demoted to pre-existing`
+          `gate: "dependsOn" on ${f.findingId} (${e.dependsOn.file}:${e.dependsOn.line}) resolves to no hunk of the pinned diff \u2014 demoted${opts.sinceSha ? `: ${OUTSIDE_FOLLOW_UP_RANGE}` : " to pre-existing"}`
         );
       return {
         ...base,
@@ -11965,7 +11967,7 @@ function reconcileGateVerdicts(findings, parsed, opts = {}) {
         downgradeReason: "pre-existing",
         effectiveVerdict: "unverified",
         rawVerdict,
-        reason: `${opts.sinceSha ? `outside the follow-up range: the cited code is not in the changes since ${sha7(opts.sinceSha)} and the gate named no hunk of them it depends on \u2014 it is from this pull request's earlier commits or from the base branch, which this run did not review` : "pre-existing: the cited code is outside this diff and the gate named no hunk of the change it depends on \u2014 true at the head, not caused by this PR (a rebase or the base branch may already carry the fix)"} \u2014 ${e.reason || "no reason given"}`,
+        reason: `${opts.sinceSha ? `${OUTSIDE_FOLLOW_UP_RANGE}: the cited code is not in the changes since ${sha7(opts.sinceSha)} and the gate named no hunk of them it depends on \u2014 it is from this pull request's earlier commits or from the base branch, which this run did not review` : "pre-existing: the cited code is outside this diff and the gate named no hunk of the change it depends on \u2014 true at the head, not caused by this PR (a rebase or the base branch may already carry the fix)"} \u2014 ${e.reason || "no reason given"}`,
         scope,
         ...premise ? { premise } : {}
       };
@@ -12163,7 +12165,7 @@ function renderGateVerdicts(records, opts) {
   } else {
     for (const r of records) {
       const where = evidenceRef(r.file, r.line, s);
-      const dg = r.downgradeReason ? `  (host: ${r.downgradeReason}${r.scope?.movedOnBase === true ? " \xB7 the base already changed this file \u2014 a rebase picks it up" : ""})` : r.scope?.movedOnBase === true ? "  (base already changed this file since the branch point)" : "";
+      const dg = r.downgradeReason ? `  (host: ${hostDemotionLabel(r)}${r.scope?.movedOnBase === true ? " \xB7 the base already changed this file \u2014 a rebase picks it up" : ""})` : r.scope?.movedOnBase === true ? "  (base already changed this file since the branch point)" : "";
       const reason = r.reason ? ` \u2014 ${s(r.reason).slice(0, 200)}` : "";
       const lens = r.holistic ? `  [holistic lens \xB7 single seat${r.holistic.cappedFrom ? ` \xB7 severity capped from ${r.holistic.cappedFrom}` : ""}${holisticCapWasLifted(r) ? " \xB7 MED cap lifted by a verified conventions citation" : ""}]` : r.docVerified !== void 0 ? `  [product seat \xB7 doc ${r.docRef ? s(r.docRef.key).slice(0, 80) : "(none)"} \xB7 quote ${r.docVerified ? "verified" : "NOT verified"}]` : "";
       out.push(
@@ -15164,7 +15166,7 @@ function gateSection(records, trailWritten) {
     const where = evidenceRef(r.file, r.line, code);
     const reason = r.reason ? ` \u2014 ${md(r.reason)}` : "";
     const movedNote = r.scope?.movedOnBase === true ? "already changed on the base branch \u2014 a rebase picks it up" : "";
-    const dg = r.downgradeReason ? `  _(host: ${md(r.downgradeReason)}${movedNote ? `; ${movedNote}` : ""})_` : movedNote ? `  _(${movedNote})_` : "";
+    const dg = r.downgradeReason ? `  _(host: ${md(hostDemotionLabel(r))}${movedNote ? `; ${movedNote}` : ""})_` : movedNote ? `  _(${movedNote})_` : "";
     out.push(
       `- **[${VERDICT_TAG[r.effectiveVerdict]}]** \`${code(r.findingId)}\` \xB7 ${SEVERITY_LABEL[r.severity]} \xB7 \`${where}\` \u2014 ${md(r.title).slice(0, 160)}${reason}${dg}`
     );

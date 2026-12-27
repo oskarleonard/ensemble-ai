@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { followUpClause, followUpGateNote, followUpSentence, readCompareRange, restrictToPrFiles, sinceFlagError } from './follow-up';
+import { followUpClause, followUpGateNote, followUpSentence, hostDemotionLabel, readCompareRange, restrictToPrFiles, sinceFlagError } from './follow-up';
 
 const SINCE = '1'.repeat(40);
 const HEAD = '2'.repeat(40);
@@ -216,5 +216,17 @@ run`;
 
   it('the sentence every page for a person opens with', () => {
     expect(followUpSentence('abc1234', SINCE)).toBe('Follow-up review at `abc1234`: only the changes since `1111111`, not the whole pull request.');
+  });
+});
+
+describe('hostDemotionLabel — what a person reads next to a demoted finding', () => {
+  it("names the range on a follow-up run, where 'pre-existing' can be this pull request's own earlier code", () => {
+    expect(hostDemotionLabel({ downgradeReason: 'pre-existing', reason: 'outside the follow-up range: the cited code is not in …' })).toBe('outside the follow-up range');
+  });
+
+  it('every other demotion keeps its code', () => {
+    expect(hostDemotionLabel({ downgradeReason: 'pre-existing', reason: 'pre-existing: the cited code is outside this diff …' })).toBe('pre-existing');
+    expect(hostDemotionLabel({ downgradeReason: 'truncated', reason: 'outside the follow-up range: …' })).toBe('truncated');
+    expect(hostDemotionLabel({ downgradeReason: null, reason: null })).toBe('');
   });
 });
