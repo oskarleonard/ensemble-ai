@@ -13,8 +13,16 @@ import { defuseUntrusted } from './stage-plan';
 
 // all: every user of the changed feature, on its normal path. some: a common condition, not
 // universal. rare: needs an unusual state (legacy data, one configuration, another system failing).
-// unshown: the gate found no caller or trigger in the tree that reaches it.
-export const REACH_SIZES = ['all', 'some', 'rare', 'unshown'] as const;
+// dormant (trail v16): the code is in the tree and nothing turns it on yet (a flag that is off, a
+// caller or reader no released path wires). unshown: the gate found no caller or trigger in the tree
+// that reaches it, and nothing waiting to be switched on.
+//
+// `dormant` exists because `unshown` had two meanings. Incident 2026-12-27: of the 11 `unshown` the
+// first nine v14 runs produced, 8 read "nobody today: no reader is wired" or "no production path
+// creates such requests at this commit", and 3 were the real thing, a trigger the gate could not find.
+// A host that holds `unshown` back on a colleague's PR held both, and under feature flags most new
+// code is dormant at merge. The first kind names who hits it and when; the second names nobody.
+export const REACH_SIZES = ['all', 'some', 'rare', 'dormant', 'unshown'] as const;
 export type ReachSize = (typeof REACH_SIZES)[number];
 
 export interface FindingReach {

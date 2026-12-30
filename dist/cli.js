@@ -6925,12 +6925,15 @@ var RAISED_CONTRACT = `
 - "raised" (optional, on any verdict EXCEPT "false"): an item of the prior discussion already makes the
   SAME POINT as this finding: the same defect, in the same place or from the same root cause. Send
   {"ref": "T3", "quote": "<words copied from that item>"}. The same file, the same topic or a nearby
-  question is NOT the same point, and in doubt you omit it. "ref" is one key named above; use "D", when
-  it is named, only for a description that itself states this defect, limit or trade-off. "quote" is
-  at least ${RAISED_QUOTE_MIN} characters copied exactly from that one item, from the words that make the point. The
-  host looks the quote up there and drops the field when it is not found. Send it on EVERY finding that
-  repeats the point. Judge the finding on the code first: "raised" never changes the verdict, and a
-  true finding stays "agree" when somebody else said it before.`;
+  question is NOT the same point, and in doubt you omit it. Words that say the OPPOSITE of the finding
+  (the defect is not there, the case cannot happen, the fix is not needed) do not make its point. They
+  are the claim the finding argues against, and nobody raises a defect by denying it: quote only words
+  that state the defect, and when the item has none, omit "raised". "ref" is one key named above; use
+  "D", when it is named, only for a description that itself states this defect, limit or trade-off.
+  "quote" is at least ${RAISED_QUOTE_MIN} characters copied exactly from that one item, from the words that make the
+  point. The host looks the quote up there and drops the field when it is not found. Send it on EVERY
+  finding that repeats the point. Judge the finding on the code first: "raised" never changes the
+  verdict, and a true finding stays "agree" when somebody else said it before.`;
 
 // src/modes/consult/types.ts
 var DEBATE_STANCES = ["hold", "move", "concede"];
@@ -11039,7 +11042,7 @@ function buildStagedReviewPayload(input) {
 }
 
 // src/modes/review/reach.ts
-var REACH_SIZES = ["all", "some", "rare", "unshown"];
+var REACH_SIZES = ["all", "some", "rare", "dormant", "unshown"];
 var REACH_TEXT_CAP = 300;
 function reachText(v) {
   const t = typeof v === "string" ? defuseUntrusted(scrubControl(v)) : "";
@@ -11184,12 +11187,16 @@ var reachContract = () => `
 - "reach" (worktree evidence; send it on every "agree" and "partial" of class "bug", and on nothing
   else): who hits this, as {"who": "<one sentence: which user or caller hits it, through which
   released path>", "evidence": "<path:line, or the search, that shows that path>", "size": "all" |
-  "some" | "rare" | "unshown"}.
+  "some" | "rare" | "dormant" | "unshown"}.
   \xB7 "all": every user of the changed feature, on its normal path.
   \xB7 "some": a common condition, not a universal one.
   \xB7 "rare": it needs an unusual state (legacy data, one configuration, another system failing).
-  \xB7 "unshown": you found no caller or trigger in the tree that reaches it (a race with no shown
-    trigger, a state only production data can show). Say so instead of guessing one.
+  \xB7 "dormant": the code is in the tree but nothing turns it on yet: a flag that is off, or a caller,
+    reader or setting that no released path wires. Nobody hits it today. "who" names who hits it once
+    it is on, and "evidence" the flag or the place where the wiring is missing.
+  \xB7 "unshown": you found no caller or trigger in the tree that reaches it, and nothing that waits to
+    be switched on (a race with no shown trigger, a state only production data can show). Say so
+    instead of guessing one.
   At most ${REACH_TEXT_CAP} characters per text. It moves NO verdict and NO severity: small reach is not a reason to
   downgrade. When "size" is not "all", the "tldr" also names who hits it, under the grounding rule of
   REACHABILITY above. Holistic and product findings carry no "reach".`;
@@ -11605,7 +11612,7 @@ var WHOLE_ENVELOPE_ADVICE = {
 };
 var TOOTHLESS_GATE_ADVICE = "  gate teeth did not engage \u2014 consider a stronger gate model";
 var GATE_ENVELOPE_SCHEMA_VERSION = 1;
-var GATE_TRAIL_SCHEMA_VERSION = 15;
+var GATE_TRAIL_SCHEMA_VERSION = 16;
 var REASON_CAP3 = 700;
 var CITATION_CAP = 500;
 var TLDR_CAP2 = 280;

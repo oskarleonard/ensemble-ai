@@ -240,17 +240,23 @@ const REACHABILITY_CLAUSE = `
 // that check asks whether ANYONE gets into the state and may drop a finding, this one asks WHO does
 // about a finding that stands, and drops nothing. An operator deciding whether a true bug is worth a
 // colleague's time needs that sentence, and until now worked it out by hand. `unshown` is said out
-// loud because the honest answer is often "I found no trigger", and doubt keeps the finding.
+// loud because the honest answer is often "I found no trigger", and doubt keeps the finding. `dormant`
+// (trail v16) is kept apart from it: code behind a flag that is off has a known audience and a known
+// switch, and is not a finding nobody could place (reach.ts).
 const reachContract = (): string => `
 - "reach" (worktree evidence; send it on every "agree" and "partial" of class "bug", and on nothing
   else): who hits this, as {"who": "<one sentence: which user or caller hits it, through which
   released path>", "evidence": "<path:line, or the search, that shows that path>", "size": "all" |
-  "some" | "rare" | "unshown"}.
+  "some" | "rare" | "dormant" | "unshown"}.
   · "all": every user of the changed feature, on its normal path.
   · "some": a common condition, not a universal one.
   · "rare": it needs an unusual state (legacy data, one configuration, another system failing).
-  · "unshown": you found no caller or trigger in the tree that reaches it (a race with no shown
-    trigger, a state only production data can show). Say so instead of guessing one.
+  · "dormant": the code is in the tree but nothing turns it on yet: a flag that is off, or a caller,
+    reader or setting that no released path wires. Nobody hits it today. "who" names who hits it once
+    it is on, and "evidence" the flag or the place where the wiring is missing.
+  · "unshown": you found no caller or trigger in the tree that reaches it, and nothing that waits to
+    be switched on (a race with no shown trigger, a state only production data can show). Say so
+    instead of guessing one.
   At most ${REACH_TEXT_CAP} characters per text. It moves NO verdict and NO severity: small reach is not a reason to
   downgrade. When "size" is not "all", the "tldr" also names who hits it, under the grounding rule of
   REACHABILITY above. Holistic and product findings carry no "reach".`;

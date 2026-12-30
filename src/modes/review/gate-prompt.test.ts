@@ -368,6 +368,16 @@ describe('renderGatePrompt — the self-checks', () => {
     expect(flat('packet')).not.toContain('"reach"');
   });
 
+  // Trail v16. Code that nothing turns on yet has a known audience and a known switch, so it is not
+  // the finding whose trigger nobody could find.
+  it('reach keeps code that is not switched on yet apart from a trigger nobody found', () => {
+    const said = flat('worktree');
+    expect(said).toContain('"size": "all" | "some" | "rare" | "dormant" | "unshown"');
+    expect(said).toContain('"dormant": the code is in the tree but nothing turns it on yet: a flag that is off, or a caller, reader or setting that no released path wires.');
+    expect(said).toContain('"who" names who hits it once it is on, and "evidence" the flag or the place where the wiring is missing.');
+    expect(said).toContain('"unshown": you found no caller or trigger in the tree that reaches it, and nothing that waits to be switched on');
+  });
+
   describe('the prior discussion', () => {
     const talk = (over: Partial<PrConversation> = {}): PrConversation => ({
       author: 'alice',
@@ -394,6 +404,9 @@ describe('renderGatePrompt — the self-checks', () => {
       const said = prompt.replace(/\s+/g, ' ');
       expect(said).toContain('does not make a finding "false"');
       expect(said).toContain('The same file, the same topic or a nearby question is NOT the same point');
+      // A sentence that denies the defect is the claim the finding argues against, not a prior report of it.
+      expect(said).toContain('Words that say the OPPOSITE of the finding (the defect is not there, the case cannot happen, the fix is not needed) do not make its point.');
+      expect(said).toContain('quote only words that state the defect, and when the item has none, omit "raised"');
     });
 
     it('a PR with no comments still offers the description as D', () => {

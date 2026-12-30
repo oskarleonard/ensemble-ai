@@ -312,8 +312,8 @@ describe('reconcileGateVerdicts — postable text (A+)', () => {
     expect(u).toMatchObject({ effectiveVerdict: 'unverified', postableBody: null, postableStatus: 'not-postable' });
   });
 
-  it('the durable trail schema is bumped to v15 (the tests class; v14 was raised/reach/docs/dependency-code/control; product docRef/docVerified was v13, base drift v12, scope v11, verifiedKernel v10, premise v9, duplicateOf/duplicates v8, verifyRequested v7, settlement v6, postable/placement/anchorSide/tldr v2–v5)', () => {
-    expect(GATE_TRAIL_SCHEMA_VERSION).toBe(15);
+  it('the durable trail schema is bumped to v16 (the dormant reach size; v15 was the tests class; v14 was raised/reach/docs/dependency-code/control; product docRef/docVerified was v13, base drift v12, scope v11, verifiedKernel v10, premise v9, duplicateOf/duplicates v8, verifyRequested v7, settlement v6, postable/placement/anchorSide/tldr v2–v5)', () => {
+    expect(GATE_TRAIL_SCHEMA_VERSION).toBe(16);
   });
 
   describe('duplicateOf → threaded duplicate echoes (trail v8)', () => {
@@ -1353,7 +1353,7 @@ describe('raised — an item of the PR discussion already makes the point (trail
     });
     expect(fs.readFileSync(path.join(dir, 'pr-conversation.md'), 'utf8')).toBe(conversation.text);
     const trail = JSON.parse(fs.readFileSync(path.join(dir, 'gate-verdicts.json'), 'utf8'));
-    expect(trail).toMatchObject({ schemaVersion: 15, verdicts: [{ raised: { kind: 'thread', ref: 'T1' } }] });
+    expect(trail).toMatchObject({ schemaVersion: 16, verdicts: [{ raised: { kind: 'thread', ref: 'T1' } }] });
     expect(renderGateVerdicts(res.verdicts, { scrub, trailWritten: true }).join('\n')).toContain('already raised: T1 (thread by bob · unresolved · the author answered)');
 
     // No conversation ⇒ no clause and no artifact.

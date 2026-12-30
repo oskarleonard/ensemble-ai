@@ -546,13 +546,20 @@ ${c.items.length > 0 || c.omitted.length > 0 ? c.text : '(nobody has commented o
 }
 
 // The output half: when to send the key, and what the host will check.
+// The sentence on OPPOSITE words is from incident 2026-12-26: a gate cited a description's "It is not
+// needed: <the build already does it>" as raising the finding that said the build does not. The host
+// can prove the quote is there, never what it means, and a consumer that keeps "already raised"
+// findings out of a bulk post would have kept that one from the author it contradicts.
 export const RAISED_CONTRACT = `
 - "raised" (optional, on any verdict EXCEPT "false"): an item of the prior discussion already makes the
   SAME POINT as this finding: the same defect, in the same place or from the same root cause. Send
   {"ref": "T3", "quote": "<words copied from that item>"}. The same file, the same topic or a nearby
-  question is NOT the same point, and in doubt you omit it. "ref" is one key named above; use "D", when
-  it is named, only for a description that itself states this defect, limit or trade-off. "quote" is
-  at least ${RAISED_QUOTE_MIN} characters copied exactly from that one item, from the words that make the point. The
-  host looks the quote up there and drops the field when it is not found. Send it on EVERY finding that
-  repeats the point. Judge the finding on the code first: "raised" never changes the verdict, and a
-  true finding stays "agree" when somebody else said it before.`;
+  question is NOT the same point, and in doubt you omit it. Words that say the OPPOSITE of the finding
+  (the defect is not there, the case cannot happen, the fix is not needed) do not make its point. They
+  are the claim the finding argues against, and nobody raises a defect by denying it: quote only words
+  that state the defect, and when the item has none, omit "raised". "ref" is one key named above; use
+  "D", when it is named, only for a description that itself states this defect, limit or trade-off.
+  "quote" is at least ${RAISED_QUOTE_MIN} characters copied exactly from that one item, from the words that make the
+  point. The host looks the quote up there and drops the field when it is not found. Send it on EVERY
+  finding that repeats the point. Judge the finding on the code first: "raised" never changes the
+  verdict, and a true finding stays "agree" when somebody else said it before.`;

@@ -242,7 +242,10 @@ export const GATE_ENVELOPE_SCHEMA_VERSION = 1;
 // the `dependency-code` downgrade moves a verdict, and nothing moves a severity or the exit gate.
 // v15: the postable class `tests` (gate-postable.ts). Additive: a v14 record is a valid v15 record,
 // and no verdict, severity or exit gate moves.
-export const GATE_TRAIL_SCHEMA_VERSION = 15;
+// v16: the reach size `dormant` (reach.ts): code nothing turns on yet, apart from `unshown`. Additive:
+// a v15 record is a valid v16 record, and no verdict, severity or exit gate moves. A reader that
+// lists the sizes it knows must add this one.
+export const GATE_TRAIL_SCHEMA_VERSION = 16;
 
 const REASON_CAP = 700;
 const CITATION_CAP = 500;
