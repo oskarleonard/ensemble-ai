@@ -211,14 +211,14 @@ refused — was printed verbatim in a *green* job whose validation step downgrad
 
 A confirmed finding can still be wrong to post: the PR already says it, it rests on a guess about a
 package, it hits nobody, or nobody ran it. The gate answers those questions as **data** on each record of
-`gate-verdicts.json` (trail schema **v15**). Every field is optional. The gate claims, the host verifies,
+`gate-verdicts.json` (trail schema **v16**). Every field is optional. The gate claims, the host verifies,
 and a field that fails its check is dropped with a warning while the verdict stands. Only one of them moves
 a verdict (`dependency-code`), and none moves a severity or the exit code.
 
 | Field | What it says | What the host does with it |
 | --- | --- | --- |
 | `raised` | a thread, a review, a comment or the PR description already makes this point | looks the gate's quote up in what a person wrote there (not in a hidden HTML comment, not in the host's own notes), then takes the link, the author, `resolved`, `outdated` and `authorReplied` from the API; a mark on a duplicate is copied onto the finding that would post |
-| `reach` | `who` hits a confirmed bug and through which path, with `size`: `all` · `some` · `rare` · `unshown` (worktree evidence only) | checks the shape, caps the text; advisory |
+| `reach` | `who` hits a confirmed bug and through which path, with `size`: `all` · `some` · `rare` · `dormant` (nothing turns the code on yet) · `unshown` (no trigger found) (worktree evidence only) | checks the shape, caps the text; advisory |
 | `premise: "dependency-code"` | the defect depends on what a third-party package's own code does, and the gate did not open that code | turns an `agree` into `unverified` (`downgradeReason: "dependency-code"`), and always sends the finding to the settler |
 | reason `manual-test: <step>` | an `unverified` only a physical device, a live third party or a deployed environment can decide | never sends it to the settler; the reason is the step for a person to do |
 | `settlement.control` | whether the settler's experiment gave the same result on the base: `differs` · `same` · `none` | a missing or unknown value becomes `none` |
@@ -346,7 +346,7 @@ It is a **fence, not a dispatcher**: it never reroutes for you and never pushes 
   The moment Munin passes a **repo location** it is *requesting* worktree evidence and must check
   realized-vs-intended on the receipt (`isDiffReviewed` reports `evidence-degraded` and names the
   seat). New `gate-verdicts.json` fields are additive — dashboard validation must keep scoping by
-  `meta.kind`. The trail schema is now **v15**, and every version since v2 only added
+  `meta.kind`. The trail schema is now **v16**, and every version since v2 only added
   fields; a reader that ignores unknown keys is unaffected.
 ### The holistic lens — one seat that reads the whole project
 `--holistic` (**default off**) adds an Anthropic seat (default **`opus @ high`** — a single MED-capped seat needs less than the producer bar; pin it per fire with `--holistic-model`/`--holistic-effort`, or per machine under a `holistic` key in `voices.json`) that reviews the change *against the tree it lands in*: a helper that **reinvents** one already living elsewhere in the project (usually in a file the diff never touches), a **convention** the diff drifts from, a design that collapses to something **simpler**. It is a seat in the registry — switched by the consumer's review-depth policy — not a parallel pipeline. Its findings flow through the same gate → edit-ops → dedup → posting machinery as everyone else's, and the gate stays a judge: it never generates findings of its own.
